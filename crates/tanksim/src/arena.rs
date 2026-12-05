@@ -296,11 +296,7 @@ impl Arena {
             if !a.connected(&spawns) {
                 continue;
             }
-            let solid = a
-                .tiles
-                .iter()
-                .filter(|t| t.solid())
-                .count();
+            let solid = a.tiles.iter().filter(|t| t.solid()).count();
             if solid > (MAP_W * MAP_H) * 32 / 100 {
                 continue;
             }

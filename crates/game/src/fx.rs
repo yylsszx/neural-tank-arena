@@ -266,7 +266,14 @@ impl Fx {
     pub fn spark(&mut self, pos: Vec2) {
         for _ in 0..3 {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
-            self.spark_rng(pos, Vec2::from_angle(a), col(C_ORANGE, 0.9), 50.0, 180.0, 0.18);
+            self.spark_rng(
+                pos,
+                Vec2::from_angle(a),
+                col(C_ORANGE, 0.9),
+                50.0,
+                180.0,
+                0.18,
+            );
         }
     }
 
@@ -362,8 +369,20 @@ impl Fx {
                 Kind::Spark => {
                     let tail = part.pos - part.vel * 0.018;
                     let (tx, ty) = v.pt(tail);
-                    p.line(sx, sy, tx, ty, (part.size * v.scale).max(0.6), fade(part.color, f));
-                    p.circle(sx, sy, (part.size * 0.7 * v.scale).max(0.3), fade(part.color, f));
+                    p.line(
+                        sx,
+                        sy,
+                        tx,
+                        ty,
+                        (part.size * v.scale).max(0.6),
+                        fade(part.color, f),
+                    );
+                    p.circle(
+                        sx,
+                        sy,
+                        (part.size * 0.7 * v.scale).max(0.3),
+                        fade(part.color, f),
+                    );
                 }
                 Kind::Smoke => {
                     p.circle(sx, sy, part.size * v.scale, fade(part.color, f * 0.8));
@@ -383,7 +402,12 @@ impl Fx {
                     p.circle_lines(sx, sy, r, (1.6 * v.scale).max(0.6), fade(part.color, f));
                 }
                 Kind::Flash => {
-                    p.circle(sx, sy, part.size * v.scale * (0.6 + f * 0.6), fade(part.color, f));
+                    p.circle(
+                        sx,
+                        sy,
+                        part.size * v.scale * (0.6 + f * 0.6),
+                        fade(part.color, f),
+                    );
                 }
             }
         }

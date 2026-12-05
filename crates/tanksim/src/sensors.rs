@@ -1,10 +1,16 @@
 use crate::arena::{Arena, WORLD_H, WORLD_W};
 use crate::math::{clamp01, wrap_pi, Vec2};
 use crate::nn::INPUTS;
-use crate::tank::{Tank, BULLET_SPEED, MAX_SPEED};
+use crate::tank::{Tank, BULLET_SPEED, FIRE_COOLDOWN, MAX_SPEED};
 use crate::world::World;
 
-/// Builds the 37-value observation vector for one tank.
+const BULLET_VIEW: f32 = 520.0;
+const BULLET_TTI: f32 = 0.9;
+const WALL_DIRS: [f32; 8] = [
+    0.0, 0.7853982, 1.5707964, 2.3561945, 3.1415927, -2.3561945, -1.5707964, -0.7853982,
+];
+
+/// Builds the 52-value observation vector for one tank.
 ///
 /// Layout:
 ///  0      hp / 100
@@ -12,15 +18,19 @@ use crate::world::World;
 ///  2      signed forward speed / max speed
 ///  3,4    body heading sin / cos
 ///  5,6    turret heading relative to body sin / cos
-///  7..11  wall proximity (front, left, back, right)
-///  11..29 three nearest enemies, 6 values each:
+///  7..15  eight wall proximity rays (every 45 degrees, body frame)
+///  15..33 three nearest enemies, 6 values each:
 ///         sin(bearing), cos(bearing), distance, radial vel, tangential vel, hp
-///  29..33 nearest incoming bullet: sin(bearing), cos(bearing), distance, closing speed
-///  33..37 distance to arena edges (nearness)
+///  33..45 two most urgent inbound bullets, 6 values each:
+///         sin(bearing rel. body), cos(bearing rel. body), distance,
+///         closing speed, signed lateral miss distance, time-to-impact
+///  45,46  nearest enemy's aim alignment on us, nearest enemy's reload readiness
+///  47     line of sight to nearest enemy is clear
+///  48..52 distance to arena edges (nearness)
 pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
     let arena: &Arena = &world.arena;
     out[0] = (tank.hp / 100.0).clamp(0.0, 1.0);
-    out[1] = clamp01(tank.cooldown / crate::tank::FIRE_COOLDOWN);
+    out[1] = clamp01(tank.cooldown / FIRE_COOLDOWN);
     let forward = tank.vel.dot(Vec2::from_angle(tank.body_ang));
     out[2] = (forward / MAX_SPEED).clamp(-1.0, 1.0);
     out[3] = tank.body_ang.sin();
@@ -29,14 +39,12 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
     out[5] = turret_rel.sin();
     out[6] = turret_rel.cos();
 
-    // Wall proximity rays in the body frame.
-    for (i, offset) in [0.0f32, 1.5707964, 3.1415927, -1.5707964].iter().enumerate() {
+    for (i, offset) in WALL_DIRS.iter().enumerate() {
         let dir = Vec2::from_angle(tank.body_ang + offset);
         let d = arena.ray(tank.pos, dir, 300.0);
         out[7 + i] = 1.0 - (d / 300.0).clamp(0.0, 1.0);
     }
 
-    // Three nearest enemies.
     let mut nearest: [(f32, usize); 3] = [(f32::MAX, usize::MAX); 3];
     for (i, other) in world.tanks.iter().enumerate() {
         if i == tank.id || !other.alive {
@@ -55,7 +63,7 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
         }
     }
     for (slot, (dist, idx)) in nearest.iter().enumerate() {
-        let base = 11 + slot * 6;
+        let base = 15 + slot * 6;
         if *idx == usize::MAX {
             for k in 0..6 {
                 out[base + k] = 0.0;
@@ -79,42 +87,82 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
         out[base + 5] = clamp01(other.hp / 100.0);
     }
 
-    // Nearest inbound bullet.
-    let mut best: Option<(f32, Vec2, f32)> = None;
-    for b in world.bullets.iter() {
+    let mut threats: [(f32, usize); 2] = [(f32::MAX, usize::MAX); 2];
+    for (bi, b) in world.bullets.iter().enumerate() {
         if b.owner == tank.id {
             continue;
         }
         let to_tank = tank.pos - b.pos;
         let dist = to_tank.len();
-        if dist > 480.0 || dist < 1.0 {
+        if dist > BULLET_VIEW || dist < 1.0 {
             continue;
         }
+        let speed = b.vel.len().max(1.0);
+        let dir = b.vel * (1.0 / speed);
+        let along = to_tank.dot(dir);
         let closing = b.vel.dot(to_tank.normalized());
-        if closing <= 20.0 {
+        if closing <= 20.0 || along <= 0.0 {
             continue;
         }
-        let tti = dist / closing;
-        if best.map(|(t, _, _)| tti < t).unwrap_or(true) {
-            best = Some((tti, to_tank, closing));
+        let tti = along / speed;
+        if tti > BULLET_TTI {
+            continue;
+        }
+        if tti < threats[0].0 {
+            threats[1] = threats[0];
+            threats[0] = (tti, bi);
+        } else if tti < threats[1].0 {
+            threats[1] = (tti, bi);
         }
     }
-    if let Some((_, to_tank, closing)) = best {
+    for slot in 0..2 {
+        let base = 33 + slot * 6;
+        if threats[slot].1 == usize::MAX {
+            out[base] = 0.0;
+            out[base + 1] = 0.0;
+            out[base + 2] = 1.0;
+            out[base + 3] = 0.0;
+            out[base + 4] = 0.0;
+            out[base + 5] = 0.0;
+            continue;
+        }
+        let b = &world.bullets[threats[slot].1];
+        let to_tank = tank.pos - b.pos;
         let dist = to_tank.len();
+        let speed = b.vel.len().max(1.0);
+        let dir = b.vel * (1.0 / speed);
         let bearing = wrap_pi(to_tank.angle() - tank.body_ang);
-        out[29] = bearing.sin();
-        out[30] = bearing.cos();
-        out[31] = clamp01(dist / 480.0);
-        out[32] = (closing / BULLET_SPEED).clamp(0.0, 1.0);
-    } else {
-        out[29] = 0.0;
-        out[30] = 0.0;
-        out[31] = 1.0;
-        out[32] = 0.0;
+        let lateral = to_tank.dot(dir.perp());
+        let tti = to_tank.dot(dir) / speed;
+        out[base] = bearing.sin();
+        out[base + 1] = bearing.cos();
+        out[base + 2] = clamp01(dist / BULLET_VIEW);
+        out[base + 3] = (speed / BULLET_SPEED).clamp(0.0, 1.0);
+        out[base + 4] = (lateral / 100.0).clamp(-1.0, 1.0);
+        out[base + 5] = clamp01(tti / BULLET_TTI);
     }
 
-    out[33] = 1.0 - (tank.pos.x / 450.0).clamp(0.0, 1.0);
-    out[34] = 1.0 - ((WORLD_W - tank.pos.x) / 450.0).clamp(0.0, 1.0);
-    out[35] = 1.0 - (tank.pos.y / 450.0).clamp(0.0, 1.0);
-    out[36] = 1.0 - ((WORLD_H - tank.pos.y) / 450.0).clamp(0.0, 1.0);
+    if nearest[0].1 != usize::MAX {
+        let other = &world.tanks[nearest[0].1];
+        let to_us = tank.pos - other.pos;
+        let aim_err = wrap_pi(to_us.angle() - other.turret_ang);
+        out[45] = aim_err.cos().max(0.0);
+        out[46] = 1.0 - (other.cooldown / FIRE_COOLDOWN).clamp(0.0, 1.0);
+        let dist = to_us.len();
+        let los = arena.ray(
+            tank.pos + Vec2::from_angle(tank.turret_ang) * 18.0,
+            Vec2::from_angle(tank.turret_ang),
+            dist,
+        );
+        out[47] = if los > dist - 18.0 { 1.0 } else { 0.0 };
+    } else {
+        out[45] = 0.0;
+        out[46] = 0.0;
+        out[47] = 0.0;
+    }
+
+    out[48] = 1.0 - (tank.pos.x / 450.0).clamp(0.0, 1.0);
+    out[49] = 1.0 - ((WORLD_W - tank.pos.x) / 450.0).clamp(0.0, 1.0);
+    out[50] = 1.0 - (tank.pos.y / 450.0).clamp(0.0, 1.0);
+    out[51] = 1.0 - ((WORLD_H - tank.pos.y) / 450.0).clamp(0.0, 1.0);
 }

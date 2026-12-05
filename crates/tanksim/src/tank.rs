@@ -60,6 +60,7 @@ pub struct Tank {
     pub deaths: u32,
     pub shots: u32,
     pub hits: u32,
+    pub evades: u32,
     pub dmg_dealt: f32,
     pub dmg_taken: f32,
     pub track_phase: f32,

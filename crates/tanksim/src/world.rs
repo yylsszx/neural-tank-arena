@@ -1,4 +1,4 @@
-use crate::arena::{spawn_points, Arena, WORLD_H, WORLD_W, TILE};
+use crate::arena::{spawn_points, Arena, TILE, WORLD_H, WORLD_W};
 use crate::math::{approach_f32, wrap_pi, Vec2};
 use crate::rng::{mix64, Rng};
 use crate::sensors;
@@ -44,6 +44,10 @@ pub enum Event {
     Spark {
         pos: Vec2,
     },
+    Evade {
+        tank: usize,
+        pos: Vec2,
+    },
     BrickHit {
         pos: Vec2,
     },
@@ -69,6 +73,8 @@ pub struct Bullet {
     pub vel: Vec2,
     pub owner: usize,
     pub life: f32,
+    pub closest: [f32; 16],
+    pub evaded: [bool; 16],
 }
 
 pub struct World {
@@ -120,6 +126,7 @@ impl World {
                 deaths: 0,
                 shots: 0,
                 hits: 0,
+                evades: 0,
                 dmg_dealt: 0.0,
                 dmg_taken: 0.0,
                 track_phase: rng.range(0.0, TAU),
@@ -224,10 +231,18 @@ impl World {
             t.track_phase += fwd * dt * 0.32;
 
             t.pos += t.vel * dt;
-            t.pos.x = t.pos.x.clamp(TANK_RADIUS + 2.0, WORLD_W - TANK_RADIUS - 2.0);
-            t.pos.y = t.pos.y.clamp(TANK_RADIUS + 2.0, WORLD_H - TANK_RADIUS - 2.0);
-            self.arena.resolve_circle(&mut t.pos, &mut t.vel, TANK_RADIUS);
-            self.arena.resolve_circle(&mut t.pos, &mut t.vel, TANK_RADIUS);
+            t.pos.x = t
+                .pos
+                .x
+                .clamp(TANK_RADIUS + 2.0, WORLD_W - TANK_RADIUS - 2.0);
+            t.pos.y = t
+                .pos
+                .y
+                .clamp(TANK_RADIUS + 2.0, WORLD_H - TANK_RADIUS - 2.0);
+            self.arena
+                .resolve_circle(&mut t.pos, &mut t.vel, TANK_RADIUS);
+            self.arena
+                .resolve_circle(&mut t.pos, &mut t.vel, TANK_RADIUS);
         }
 
         for i in 0..self.tanks.len() {
@@ -258,6 +273,8 @@ impl World {
                 vel: dir * BULLET_SPEED + t.vel * 0.12,
                 owner: i,
                 life: BULLET_LIFE,
+                closest: [f32::MAX; 16],
+                evaded: [false; 16],
             });
             self.events.push(Event::Shot {
                 tank: i,
@@ -333,6 +350,8 @@ impl World {
             let vel = self.bullets[bi].vel;
             let owner = self.bullets[bi].owner;
             let mut pos = self.bullets[bi].pos;
+            let mut closest = self.bullets[bi].closest;
+            let mut evaded = self.bullets[bi].evaded;
             let travel = vel * dt;
             let steps = ((travel.len() / 5.0).ceil() as i32).max(1);
             let inc = travel / steps as f32;
@@ -378,6 +397,19 @@ impl World {
                         break;
                     }
                 }
+                for ti in 0..self.tanks.len() {
+                    if ti == owner || !self.tanks[ti].alive {
+                        continue;
+                    }
+                    let d = (self.tanks[ti].pos - pos).len();
+                    if d < closest[ti] {
+                        closest[ti] = d;
+                    } else if !evaded[ti] && closest[ti] < 42.0 && d > closest[ti] + 0.4 {
+                        evaded[ti] = true;
+                        self.tanks[ti].evades += 1;
+                        self.events.push(Event::Evade { tank: ti, pos });
+                    }
+                }
                 if let Some(ti) = victim {
                     let shielded = self.tanks[ti].shield > 0.0;
                     if shielded {
@@ -386,13 +418,9 @@ impl World {
                         let dmg = BULLET_DAMAGE.min(self.tanks[ti].hp);
                         self.tanks[ti].hp -= dmg;
                         self.tanks[ti].dmg_taken += dmg;
-                        self.tanks[ti].hits += 1;
+                        self.tanks[owner].hits += 1;
                         self.tanks[owner].dmg_dealt += dmg;
-                        self.events.push(Event::Hit {
-                            tank: ti,
-                            pos,
-                            dmg,
-                        });
+                        self.events.push(Event::Hit { tank: ti, pos, dmg });
                         if self.tanks[ti].hp <= 0.0 {
                             self.tanks[ti].alive = false;
                             self.tanks[ti].deaths += 1;
@@ -412,6 +440,8 @@ impl World {
             }
 
             self.bullets[bi].pos = pos;
+            self.bullets[bi].closest = closest;
+            self.bullets[bi].evaded = evaded;
             if dead {
                 self.bullets[bi].life = 0.0;
             } else {
@@ -496,6 +526,7 @@ impl World {
             t.deaths = 0;
             t.shots = 0;
             t.hits = 0;
+            t.evades = 0;
             t.dmg_dealt = 0.0;
             t.dmg_taken = 0.0;
             t.alive_time = 0.0;

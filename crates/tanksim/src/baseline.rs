@@ -1,17 +1,18 @@
+use crate::arena::{WORLD_H, WORLD_W};
 use crate::math::{wrap_pi, Vec2};
-use crate::tank::{
-    Control, Tank, BULLET_SPEED, BULLET_DAMAGE, MAX_SPEED,
-};
+use crate::tank::{Control, Tank, BULLET_SPEED, FIRE_COOLDOWN, MAX_SPEED};
 use crate::world::World;
 
-/// A small hand-coded sparring partner used only while training the neural
-/// population. It is deliberately competent: it tracks with lead, keeps range,
-/// and avoids walls. The shipped game contains only neural tanks.
+/// A hand-coded tactical sparring partner used only while training. It aims
+/// with lead, holds a preferred engagement band, circle-strafes, breaks
+/// perpendicular to incoming shells, uses walls for clearance and retreats
+/// when badly damaged. The shipped game contains only neural tanks.
 pub fn scripted_control(world: &World, id: usize) -> Control {
     let tank: &Tank = &world.tanks[id];
     if !tank.alive {
         return Control::IDLE;
     }
+    let arena = &world.arena;
     let mut nearest: Option<usize> = None;
     let mut nearest_d = f32::MAX;
     for (i, other) in world.tanks.iter().enumerate() {
@@ -27,7 +28,7 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
     let Some(eid) = nearest else {
         return Control {
             throttle: 0.0,
-            steer: 0.4,
+            steer: 0.45,
             turret: 0.3,
             fire: false,
         };
@@ -35,66 +36,163 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
     let enemy = &world.tanks[eid];
     let to = enemy.pos - tank.pos;
     let dist = to.len().max(0.001);
-
-    // Aim with simple linear lead.
-    let travel = dist / BULLET_SPEED;
-    let aim = enemy.pos + enemy.vel * (travel * 0.8);
-    let desired = (aim - tank.pos).angle();
-    let aim_err = wrap_pi(desired - tank.turret_ang);
-    let turret = (aim_err * 2.7).clamp(-1.0, 1.0);
-    let fire = aim_err.abs() < 0.075 && dist < 660.0 && dist > 45.0;
-
     let bearing = wrap_pi(to.angle() - tank.body_ang);
-    let mut steer = (bearing * 2.1).clamp(-1.0, 1.0);
-    let mut throttle: f32 = if dist > 330.0 {
-        1.0
-    } else if dist < 185.0 {
-        -0.75
-    } else {
-        0.35
+
+    // Turret: lead the target and fire when the shot line is clear.
+    let travel = dist / BULLET_SPEED;
+    let aim = enemy.pos + enemy.vel * (travel * 0.85);
+    let aim_err = wrap_pi((aim - tank.pos).angle() - tank.turret_ang);
+    let turret = (aim_err * 2.8).clamp(-1.0, 1.0);
+    let line_clear = {
+        let d = arena.ray(
+            tank.pos + Vec2::from_angle(tank.turret_ang) * 20.0,
+            Vec2::from_angle(tank.turret_ang),
+            dist,
+        );
+        d > dist - 18.0
     };
+    let fire = aim_err.abs() < 0.06 && dist < 640.0 && dist > 40.0 && line_clear;
 
-    let fwd = world
-        .arena
-        .ray(tank.pos, Vec2::from_angle(tank.body_ang), 190.0);
-    let left = world
-        .arena
-        .ray(tank.pos, Vec2::from_angle(tank.body_ang - 0.95), 190.0);
-    let right = world
-        .arena
-        .ray(tank.pos, Vec2::from_angle(tank.body_ang + 0.95), 190.0);
-    if fwd < 70.0 {
-        throttle = -0.2;
-        steer = if left > right { 1.0 } else { -1.0 };
-    } else if fwd < 125.0 {
-        steer += if left > right { 0.55 } else { -0.55 };
-        throttle = 0.55;
+    // The most urgent incoming shell, if any.
+    let threat = nearest_threat(world, tank);
+    let mut throttle;
+    let mut steer;
+    let mut desired: Option<f32> = None;
+    let mut urgency = 0.0f32;
+
+    if let Some((tti, lateral, bdir, bdist)) = threat {
+        if tti < 0.85 && lateral.abs() < 80.0 && bdist < 500.0 {
+            let perp = bdir.perp();
+            let sign = if lateral.abs() > 4.0 {
+                lateral.signum()
+            } else if bearing >= 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
+            let esc = perp * sign;
+            desired = Some(esc.angle());
+            urgency = (1.0 - tti / 0.85).clamp(0.0, 1.0) * (1.0 - lateral.abs() / 80.0);
+        }
     }
 
-    let margin = 110.0;
-    let near_edge = tank.pos.x < margin
-        || tank.pos.y < margin
-        || tank.pos.x > crate::arena::WORLD_W - margin
-        || tank.pos.y > crate::arena::WORLD_H - margin;
-    if near_edge {
-        let center = Vec2::new(crate::arena::WORLD_W * 0.5, crate::arena::WORLD_H * 0.5);
-        let to_center = (center - tank.pos).angle();
-        let e = wrap_pi(to_center - tank.body_ang);
-        steer = (steer * 0.25 + e.clamp(-1.0, 1.0) * 1.6).clamp(-1.0, 1.0);
-        throttle = throttle.max(0.45);
+    if desired.is_none() {
+        if tank.hp < 42.0 {
+            // Disengage at low health but keep the gun on target.
+            desired =
+                Some((tank.pos - enemy.pos).angle() + if bearing >= 0.0 { 0.35 } else { -0.35 });
+            urgency = 0.35;
+        } else if dist > 430.0 {
+            desired = Some(to.angle());
+        } else if dist < 165.0 {
+            desired =
+                Some((tank.pos - enemy.pos).angle() + if bearing >= 0.0 { 0.6 } else { -0.6 });
+            urgency = 0.4;
+        } else {
+            // Circle-strafe: orbit the enemy while reloading. Switch orbit
+            // direction by unit so the pack does not collapse onto one line.
+            let side = if bearing >= 0.0 { 1.0 } else { -1.0 };
+            let mut heading = to.angle() + side * 1.18;
+            let enemy_aim = wrap_pi((tank.pos - enemy.pos).angle() - enemy.turret_ang);
+            let aimed = enemy_aim.abs() < 0.16 && enemy.cooldown < 0.12;
+            if aimed {
+                heading += side * 0.35;
+                urgency = 0.35;
+            }
+            // Stop-and-shoot: settle the hull when the gun is loaded and nearly
+            // on target, but keep orbiting hard while reloading or under aim.
+            if tank.cooldown > 0.12 {
+                urgency = urgency.max(0.45);
+            } else if aim_err.abs() < 0.10 && !aimed {
+                urgency = urgency.min(0.10);
+            }
+            desired = Some(heading);
+        }
     }
 
-    // If the enemy is close and the shot line is clear, stop wobbling.
-    if fire && dist < 300.0 {
-        throttle *= 0.5;
+    if let Some(want) = desired {
+        let err = wrap_pi(want - tank.body_ang);
+        steer = (err * 2.6).clamp(-1.0, 1.0);
+        let align = err.cos().max(0.0);
+        let base = if urgency < 0.12 {
+            0.34
+        } else if urgency < 0.42 {
+            0.62
+        } else {
+            1.0
+        };
+        throttle = base * (0.45 + 0.55 * align);
+        if urgency > 0.75 {
+            throttle = 1.0;
+        }
+        // Hard wall/edge avoidance: find the side with more clearance.
+        // Only the eight body-frame rays exposed to the policy are used here.
+        let fwd = arena.ray(tank.pos, Vec2::from_angle(tank.body_ang), 240.0);
+        if fwd < 95.0 {
+            let left = arena.ray(tank.pos, Vec2::from_angle(tank.body_ang - 0.7853982), 240.0)
+                + arena.ray(tank.pos, Vec2::from_angle(tank.body_ang - 1.5707964), 240.0);
+            let right = arena.ray(tank.pos, Vec2::from_angle(tank.body_ang + 0.7853982), 240.0)
+                + arena.ray(tank.pos, Vec2::from_angle(tank.body_ang + 1.5707964), 240.0);
+            steer = if left > right { 1.0 } else { -1.0 };
+            throttle = if fwd < 48.0 { -0.5 } else { 0.45 };
+        }
+        let margin = 105.0;
+        if tank.pos.x < margin
+            || tank.pos.y < margin
+            || tank.pos.x > WORLD_W - margin
+            || tank.pos.y > WORLD_H - margin
+        {
+            let center = Vec2::new(WORLD_W * 0.5, WORLD_H * 0.5);
+            let e = wrap_pi((center - tank.pos).angle() - tank.body_ang);
+            steer = (steer * 0.2 + e.clamp(-1.0, 1.0) * 1.8).clamp(-1.0, 1.0);
+            throttle = throttle.max(0.55);
+        }
+    } else {
+        steer = (bearing * 2.0).clamp(-1.0, 1.0);
+        throttle = if dist > 340.0 { 0.9 } else { 0.3 };
     }
-    let _ = BULLET_DAMAGE;
+
+    // If we are about to fire at close range, settle slightly.
+    if fire && dist < 280.0 && urgency < 0.2 {
+        throttle *= 0.7;
+    }
+
+    let _ = FIRE_COOLDOWN;
     let _ = MAX_SPEED;
-
     Control {
         throttle: throttle.clamp(-1.0, 1.0),
         steer: steer.clamp(-1.0, 1.0),
         turret,
         fire,
     }
+}
+
+/// Returns (time-to-impact, signed lateral miss distance, bullet direction,
+/// distance) for the most urgent inbound shell.
+fn nearest_threat(world: &World, tank: &Tank) -> Option<(f32, f32, Vec2, f32)> {
+    let mut best: Option<(f32, f32, Vec2, f32)> = None;
+    for b in world.bullets.iter() {
+        if b.owner == tank.id {
+            continue;
+        }
+        let to_tank = tank.pos - b.pos;
+        let dist = to_tank.len();
+        if dist > 500.0 || dist < 1.0 {
+            continue;
+        }
+        let speed = b.vel.len().max(1.0);
+        let dir = b.vel * (1.0 / speed);
+        if b.vel.dot(to_tank.normalized()) <= 30.0 {
+            continue;
+        }
+        let tti = to_tank.dot(dir) / speed;
+        if tti <= 0.0 || tti > 0.9 {
+            continue;
+        }
+        let lateral = to_tank.dot(dir.perp());
+        if best.map(|(t, _, _, _)| tti < t).unwrap_or(true) {
+            best = Some((tti, lateral, dir, dist));
+        }
+    }
+    best
 }

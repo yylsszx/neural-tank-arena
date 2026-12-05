@@ -265,6 +265,16 @@ impl App {
                 Event::Spark { pos } => {
                     self.fx.spark(pos);
                 }
+                Event::Evade { tank, pos } => {
+                    self.fx.float(
+                        pos + Vec2::new(0.0, -15.0),
+                        "EVADE",
+                        Color::new(0.45, 1.0, 1.0, 1.0),
+                        9.5,
+                    );
+                    self.fx.shield(pos);
+                    let _ = tank;
+                }
                 Event::BrickHit { pos } => {
                     self.fx.brick(pos, false);
                     if let Some(sfx) = &mut self.sfx {
@@ -300,10 +310,7 @@ impl App {
                 }
                 Event::RoundEnd { winner } => {
                     let (title, color) = match winner {
-                        Some(w) => (
-                            format!("{} TAKES THE SECTOR", CALLSIGNS[w]),
-                            tank_color(w),
-                        ),
+                        Some(w) => (format!("{} TAKES THE SECTOR", CALLSIGNS[w]), tank_color(w)),
                         None => ("SECTOR TIME EXPIRED".to_string(), col(C_ORANGE, 1.0)),
                     };
                     self.banner = Some(Banner {
@@ -373,7 +380,8 @@ impl App {
                     return;
                 }
             }
-            if bx >= ARENA_X && bx <= ARENA_X + ARENA_W && by >= ARENA_Y && by <= ARENA_Y + ARENA_H {
+            if bx >= ARENA_X && bx <= ARENA_X + ARENA_W && by >= ARENA_Y && by <= ARENA_Y + ARENA_H
+            {
                 let view = View::new(Vec2::ZERO);
                 let wx = (bx - view.ox) / view.scale;
                 let wy = (by - view.oy) / view.scale;
@@ -443,8 +451,18 @@ impl App {
         let p = Painter::new();
         clear_background(col(C_BG, 1.0));
         // ambient light
-        p.circle(BASE_W * 0.5, BASE_H * 0.52, 760.0, Color::new(0.06, 0.3, 0.4, 0.035));
-        p.circle(ARENA_X + ARENA_W * 0.5, ARENA_Y + ARENA_H * 0.5, 420.0, Color::new(0.08, 0.35, 0.45, 0.02));
+        p.circle(
+            BASE_W * 0.5,
+            BASE_H * 0.52,
+            760.0,
+            Color::new(0.06, 0.3, 0.4, 0.035),
+        );
+        p.circle(
+            ARENA_X + ARENA_W * 0.5,
+            ARENA_Y + ARENA_H * 0.5,
+            420.0,
+            Color::new(0.08, 0.35, 0.45, 0.02),
+        );
 
         let shake = if self.started {
             let a = self.fx.shake;

@@ -1,8 +1,8 @@
 use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
 
-pub const INPUTS: usize = 37;
-pub const HIDDEN: usize = 40;
+pub const INPUTS: usize = 52;
+pub const HIDDEN: usize = 96;
 pub const OUTPUTS: usize = 4;
 pub const PARAMS: usize = INPUTS * HIDDEN + HIDDEN + HIDDEN * OUTPUTS + OUTPUTS;
 
