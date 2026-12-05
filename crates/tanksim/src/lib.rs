@@ -1,0 +1,24 @@
+pub mod arena;
+pub mod baseline;
+pub mod math;
+pub mod nn;
+pub mod rng;
+pub mod sensors;
+pub mod tank;
+pub mod world;
+
+pub use arena::{spawn_points, Arena, Tile, TileHit, MAP_H, MAP_W, TILE, WORLD_H, WORLD_W};
+pub use baseline::scripted_control;
+pub use math::{wrap_pi, Vec2};
+pub use nn::{Brain, BrainMeta, BrainPack, HIDDEN, INPUTS, OUTPUTS, PARAMS};
+pub use rng::{mix64, Rng};
+pub use tank::{
+    Control, Tank, ACCEL, BULLET_DAMAGE, BULLET_LIFE, BULLET_SPEED, FIRE_COOLDOWN, MAX_SPEED,
+    RESPAWN_DELAY, SPAWN_SHIELD, TANK_HP, TANK_RADIUS, TURN_RATE, TURRET_RATE,
+};
+pub use world::{Bullet, Event, RoundEndReason, RoundResult, World, ROUND_LENGTH};
+
+/// Simulation tick used by the game.
+pub const TICK: f32 = 1.0 / 60.0;
+/// Coarser tick used by the headless trainer (same physics, fewer forwards).
+pub const TRAIN_DT: f32 = 1.0 / 30.0;

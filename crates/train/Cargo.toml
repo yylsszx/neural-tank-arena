@@ -1,0 +1,13 @@
+[package]
+name = "train"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tanksim = { path = "../tanksim" }
+serde_json = "1"
+
+[[bin]]
+name = "train"
+path = "src/main.rs"

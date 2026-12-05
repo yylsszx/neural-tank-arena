@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "==> building game wasm (release)"
+cargo build -p game --release --target wasm32-unknown-unknown
+
+echo "==> assembling web/dist"
+rm -rf web/dist
+mkdir -p web/dist
+cp target/wasm32-unknown-unknown/release/game.wasm web/dist/game.wasm
+cp web/mq_js_bundle.js web/dist/mq_js_bundle.js
+cp web/index.html web/dist/index.html
+cp web/style.css web/dist/style.css
+mkdir -p web/dist/assets/fonts
+cp web/assets/favicon.svg web/dist/assets/
+cp web/assets/fonts/*.ttf web/dist/assets/fonts/
+
+ls -lh web/dist web/dist/assets/fonts
+echo "==> ready: web/dist"

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#04070d" />
+  <title>Neural Tank Arena — Autonomous Armored Division</title>
+  <meta name="description" content="Eight tanks. Eight independently evolved neural policies. A real-time autonomous battle simulation written in Rust and compiled to WebAssembly." />
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <canvas id="glcanvas" tabindex="1"></canvas>
+
+  <div id="boot">
+    <div class="grid"></div>
+    <div class="glow"></div>
+    <div class="boot-inner">
+      <div class="mark">
+        <span class="ring r1"></span>
+        <span class="ring r2"></span>
+        <span class="core"></span>
+      </div>
+      <div class="kicker">TACTICAL NEURAL SIMULATION</div>
+      <h1>NEURAL TANK ARENA</h1>
+      <div class="rule"><i></i><span></span><i></i></div>
+      <p class="sub">EIGHT TANKS&nbsp;&nbsp;·&nbsp;&nbsp;EIGHT BRAINS&nbsp;&nbsp;·&nbsp;&nbsp;ZERO HUMANS</p>
+      <div class="progress"><div class="bar"></div></div>
+      <div class="status">CALIBRATING NEURAL CORES</div>
+      <div class="meta">RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;SELF-PLAY EVOLUTION&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGE</div>
+    </div>
+    <div class="corners"><i></i><i></i><i></i><i></i></div>
+  </div>
+
+  <script src="./mq_js_bundle.js"></script>
+  <script>
+    (function () {
+      var t0 = performance.now();
+      var boot = document.getElementById("boot");
+      var statusEl = boot.querySelector(".status");
+      var done = false;
+      function reveal() {
+        if (done) return;
+        done = true;
+        boot.classList.add("gone");
+        setTimeout(function () { boot.remove(); }, 900);
+      }
+      try {
+        load("game.wasm");
+      } catch (e) {
+        statusEl.textContent = "WASM BOOT FAILED — SEE CONSOLE";
+        console.error(e);
+      }
+      var poll = setInterval(function () {
+        var c = document.getElementById("glcanvas");
+        var elapsed = performance.now() - t0;
+        if (c && (c.width > 320 || elapsed > 4200)) {
+          clearInterval(poll);
+          statusEl.textContent = "NEURAL LINK ESTABLISHED";
+          reveal();
+        }
+        if (elapsed > 15000) {
+          clearInterval(poll);
+          if (!done) statusEl.textContent = "BOOT TIMEOUT — RELOAD TO RETRY";
+        }
+      }, 120);
+    })();
+  </script>
+</body>
+</html>
