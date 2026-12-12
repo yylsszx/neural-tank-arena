@@ -53,12 +53,58 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
     };
     let fire = aim_err.abs() < 0.06 && dist < 640.0 && dist > 40.0 && line_clear;
 
-    // The most urgent incoming shell, if any.
+    // The most urgent incoming shell, if any. Movement intent is assembled
+    // below, after immediate projectile evasion has had first priority.
     let threat = nearest_threat(world, tank);
+    let exposed = if nearest_d < 610.0 {
+        let to_enemy = to * (1.0 / dist);
+        arena.ray(tank.pos + to_enemy * 18.0, to_enemy, dist - 18.0) > dist - 40.0
+    } else {
+        false
+    };
+    let enemy_aim = wrap_pi((tank.pos - enemy.pos).angle() - enemy.turret_ang);
+    let aimed = exposed && enemy_aim.abs() < 0.24;
+    let incoming = threat.is_some();
+    let danger = aimed || incoming || (exposed && enemy.cooldown < 0.16);
+
     let mut throttle;
     let mut steer;
     let mut desired: Option<f32> = None;
     let mut urgency = 0.0f32;
+
+    // Break line of sight under aimed fire when no shell requires an
+    // immediate perpendicular dodge. Candidate cover is tested by raycast.
+    if danger && threat.is_none() {
+        let mut best_cover: Option<(f32, Vec2)> = None;
+        for k in 0..16 {
+            let angle = tank.body_ang + k as f32 * std::f32::consts::TAU / 16.0;
+            let dir = Vec2::from_angle(angle);
+            let reach = arena.ray(tank.pos, dir, 310.0);
+            if reach < 55.0 {
+                continue;
+            }
+            let safe = reach.min(220.0);
+            let probe = tank.pos + dir * safe;
+            let probe_to_enemy = enemy.pos - probe;
+            let pd = probe_to_enemy.len().max(0.001);
+            let pdir = probe_to_enemy / pd;
+            let visible = arena.ray(probe + pdir * 18.0, pdir, pd - 18.0) > pd - 38.0;
+            let cover_score = if visible { -90.0 } else { 150.0 + safe * 0.35 }
+                - (1.0 - dir.dot(to * (1.0 / dist))) * 18.0;
+            if best_cover
+                .map(|(score, _)| cover_score > score)
+                .unwrap_or(true)
+            {
+                best_cover = Some((cover_score, dir));
+            }
+        }
+        if let Some((score, dir)) = best_cover {
+            if score > 70.0 {
+                desired = Some(dir.angle());
+                urgency = 0.85;
+            }
+        }
+    }
 
     if let Some((tti, lateral, bdir, bdist)) = threat {
         if tti < 0.85 && lateral.abs() < 80.0 && bdist < 500.0 {

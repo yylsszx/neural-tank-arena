@@ -350,7 +350,7 @@ fn draw_panel(app: &App, p: &Painter) {
     );
     p.text_right(
         &app.fonts.mono,
-        "60 HZ",
+        "30 HZ POLICY",
         PANEL_X + PANEL_W - 16.0,
         PANEL_Y + PANEL_H - 18.0,
         8.5,
@@ -494,7 +494,7 @@ fn draw_card(app: &App, p: &Painter, i: usize, max_kills: u32) {
     }
 
     // hidden layer activation strip
-    let hidden_label = format!("HIDDEN {}", HIDDEN);
+    let hidden_label = format!("2×{} HIDDEN · 152 VISION", HIDDEN);
     p.text(
         &app.fonts.mono,
         &hidden_label,
@@ -503,9 +503,15 @@ fn draw_card(app: &App, p: &Painter, i: usize, max_kills: u32) {
         7.0,
         col(C_DIMMER, 0.85),
     );
-    let cell_w = (hw - (HIDDEN as f32 - 1.0) * 0.9) / HIDDEN as f32;
-    for j in 0..HIDDEN {
-        let v = app.hidden[i][j];
+    // Representative 96-cell view across both 192-unit hidden layers.
+    const DISPLAY_CELLS: usize = 96;
+    let cell_w = (hw - (DISPLAY_CELLS as f32 - 1.0) * 0.9) / DISPLAY_CELLS as f32;
+    for j in 0..DISPLAY_CELLS {
+        let v = if j % 2 == 0 {
+            app.hidden[i][j * 2]
+        } else {
+            app.hidden2[i][(j - 1) * 2 + 1]
+        };
         let a = v.abs().clamp(0.0, 1.0);
         let color = if v >= 0.0 {
             Color::new(0.23, 0.91, 1.0, a * 0.9)
@@ -580,7 +586,7 @@ fn draw_footer(app: &App, p: &Painter) {
     );
     p.text(
         &app.fonts.mono,
-        "1-8 INSPECT   ·   SPACE PAUSE   ·   F SPEED   ·   R RESTART   ·   M AUDIO   ·   CLICK A UNIT TO TRACE SENSORS",
+        "1-8 INSPECT   ·   V SENSOR VISION   ·   SPACE PAUSE   ·   F SPEED   ·   R RESTART   ·   M AUDIO",
         32.0,
         FOOTER_Y + 18.0,
         9.5,

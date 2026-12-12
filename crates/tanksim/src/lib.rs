@@ -20,5 +20,5 @@ pub use world::{Bullet, Event, RoundEndReason, RoundResult, World, ROUND_LENGTH}
 
 /// Simulation tick used by the game.
 pub const TICK: f32 = 1.0 / 60.0;
-/// Coarser tick used by the headless trainer (same physics, fewer forwards).
+/// Headless policy frequency; every decision spans two `TICK` physics steps.
 pub const TRAIN_DT: f32 = 1.0 / 30.0;

@@ -86,8 +86,10 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
     }
 
     // sensor overlay for the inspected tank
-    if let Some(id) = app.focus {
-        draw_sensors(app, p, v, id);
+    if app.sensor_overlay {
+        if let Some(id) = app.focus {
+            draw_sensors(app, p, v, id);
+        }
     }
 
     // tread marks
@@ -380,10 +382,10 @@ fn draw_sensors(app: &App, p: &Painter, v: &View, id: usize) {
         return;
     }
     let c = tank_color(id);
-    for k in 0..8 {
-        let off = k as f32 * PI * 0.25;
+    for k in 0..24 {
+        let off = k as f32 * PI / 12.0;
         let dir = Vec2::from_angle(t.body_ang + off);
-        let d = app.world.arena.ray(t.pos, dir, 300.0);
+        let d = app.world.arena.ray(t.pos, dir, 440.0);
         let end = t.pos + dir * d;
         p.dashed(
             t.pos,

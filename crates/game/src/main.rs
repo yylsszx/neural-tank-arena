@@ -34,7 +34,11 @@ pub struct App {
     pub sfx: Option<Sfx>,
     pub fx: Fx,
     pub hidden: Vec<[f32; HIDDEN]>,
+    pub hidden2: Vec<[f32; HIDDEN]>,
     pub outputs: Vec<[f32; OUTPUTS]>,
+    pub observations: Vec<[f32; INPUTS]>,
+    pub sensor_overlay: bool,
+    decision_accum: f32,
     pub focus: Option<usize>,
     pub paused: bool,
     pub speed: u32,
@@ -64,7 +68,11 @@ impl App {
             sfx,
             fx: Fx::new(),
             hidden: vec![[0.0; HIDDEN]; 8],
+            hidden2: vec![[0.0; HIDDEN]; 8],
             outputs: vec![[0.0; OUTPUTS]; 8],
+            observations: vec![[0.0; INPUTS]; 8],
+            sensor_overlay: false,
+            decision_accum: 0.0,
             focus: None,
             paused: false,
             speed: 1,
@@ -101,7 +109,10 @@ impl App {
         self.hit_flash = [0.0; 8];
         self.track_accum = 0.0;
         self.hidden = vec![[0.0; HIDDEN]; 8];
+        self.hidden2 = vec![[0.0; HIDDEN]; 8];
         self.outputs = vec![[0.0; OUTPUTS]; 8];
+        self.observations = vec![[0.0; INPUTS]; 8];
+        self.decision_accum = 0.0;
         self.banner = Some(Banner {
             title: "ROUND 01".to_string(),
             sub: format!(
@@ -162,11 +173,19 @@ impl App {
     }
 
     fn simulate_tick(&mut self) {
+        const DECISION_INTERVAL: f32 = 1.0 / 30.0;
+        self.decision_accum += TICK;
+        let decide = self.decision_accum >= DECISION_INTERVAL - 1.0e-5;
+        if decide {
+            self.decision_accum = 0.0;
+        }
         let App {
             world,
             brains,
             hidden,
+            hidden2,
             outputs,
+            observations,
             ..
         } = self;
         for i in 0..world.tanks.len() {
@@ -182,9 +201,12 @@ impl App {
                 world.tanks[i].control = Control::IDLE;
                 continue;
             }
-            let mut obs = [0.0f32; INPUTS];
-            world.observe_tank(i, &mut obs);
-            brains[b].forward(&obs, &mut hidden[b], &mut outputs[b]);
+            if !decide {
+                continue;
+            }
+            let obs = &mut observations[b];
+            world.observe_tank(i, obs);
+            brains[b].forward_layers(obs, &mut hidden[b], &mut hidden2[b], &mut outputs[b]);
             world.tanks[i].control = Control::from_outputs(&outputs[b]);
         }
         world.step(TICK);
@@ -415,6 +437,10 @@ impl App {
         }
         if is_key_pressed(KeyCode::R) {
             self.new_match();
+        }
+        if is_key_pressed(KeyCode::V) {
+            self.sensor_overlay = !self.sensor_overlay;
+            self.click_sound();
         }
         if is_key_pressed(KeyCode::M) {
             if let Some(sfx) = &mut self.sfx {

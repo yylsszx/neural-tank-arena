@@ -3,6 +3,7 @@ use crate::math::{approach_f32, wrap_pi, Vec2};
 use crate::rng::{mix64, Rng};
 use crate::sensors;
 use crate::tank::*;
+use crate::TICK;
 use std::f32::consts::TAU;
 
 pub const DEFAULT_TARGET_KILLS: u32 = 12;
@@ -173,6 +174,13 @@ impl World {
     #[inline]
     pub fn observe_tank(&self, idx: usize, out: &mut [f32; crate::nn::INPUTS]) {
         sensors::observe(self, &self.tanks[idx], out);
+    }
+
+    /// One policy decision at 30 Hz, advanced with the same two 60 Hz physics
+    /// ticks used by the deployed game.
+    pub fn step_control(&mut self) {
+        self.step(TICK);
+        self.step(TICK);
     }
 
     pub fn step(&mut self, dt: f32) {
