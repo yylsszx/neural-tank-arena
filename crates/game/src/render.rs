@@ -111,12 +111,7 @@ pub fn rebuild_terrain_cache(app: &mut App, _p: &Painter) {
             );
         }
     }
-    set_camera(&Camera2D::from_display_rect(Rect::new(
-        0.0,
-        0.0,
-        screen_width(),
-        screen_height(),
-    )));
+    set_default_camera();
     app.terrain.dirty = false;
     app.terrain.built = true;
 }

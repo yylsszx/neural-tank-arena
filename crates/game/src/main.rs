@@ -645,7 +645,10 @@ impl App {
         }
 
         // --- keyboard shortcuts (developer-grade) ---------------------------
-        if is_key_pressed(KeyCode::GraveAccent) {
+        // NOTE: on wasm miniquad's key table maps the backquote key to
+        // KeyCode::Apostrophe (no GraveAccent in the web keycode table), so
+        // both keys open the console; on native either one works too.
+        if is_key_pressed(KeyCode::GraveAccent) || is_key_pressed(KeyCode::Apostrophe) {
             self.dev.open = !self.dev.open;
             self.click_sound();
         }
