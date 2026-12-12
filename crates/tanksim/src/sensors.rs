@@ -138,21 +138,18 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
         out[7 + i] = 1.0 - (d / 440.0).clamp(0.0, 1.0);
     }
 
-    let mut nearest: Option<Contact> = None;
     let mut visible = [Contact {
         idx: usize::MAX,
         dist: f32::MAX,
     }; 6];
     let mut visible_count = 0usize;
+    let mut close_count = 0usize;
     for (i, other) in world.tanks.iter().enumerate() {
         if i == tank.id || !other.alive {
             continue;
         }
         let to = other.pos - tank.pos;
         let dist = to.len();
-        if nearest.map(|n| dist < n.dist).unwrap_or(true) {
-            nearest = Some(Contact { idx: i, dist });
-        }
         if dist > ENEMY_VIEW || dist < 0.001 {
             continue;
         }
@@ -163,6 +160,9 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
             continue;
         }
         visible_count += 1;
+        if dist < 320.0 {
+            close_count += 1;
+        }
         let mut slot = 6;
         for k in 0..6 {
             if dist < visible[k].dist {
@@ -293,21 +293,16 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
         out[base + 5] = clamp01(threat.tti / BULLET_TTI);
     }
 
-    if let Some(contact) = nearest {
+    if visible[0].idx != usize::MAX {
+        // Only a container that actually cleared range and occlusion may
+        // expose aim/reload/LOS. Never fall back to a global nearest-enemy scan.
+        let contact = visible[0];
         let other = &world.tanks[contact.idx];
         let to_us = tank.pos - other.pos;
         let aim_err = wrap_pi(to_us.angle() - other.turret_ang);
         out[103] = aim_err.cos().max(0.0);
         out[104] = 1.0 - (other.cooldown / FIRE_COOLDOWN).clamp(0.0, 1.0);
-        let dist = contact.dist;
-        let dir = to_us * (-1.0 / dist.max(0.001));
-        let los = arena.ray(tank.pos + dir * 18.0, dir, dist - 18.0);
-        out[105] = if los > dist - 40.0 { 1.0 } else { 0.0 };
-        if out[105] == 0.0 {
-            // Do not expose aim or reload state for an occluded target.
-            out[103] = 0.0;
-            out[104] = 0.0;
-        }
+        out[105] = 1.0;
     }
 
     out[107] = 1.0 - (tank.pos.x / 450.0).clamp(0.0, 1.0);
@@ -343,7 +338,7 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
     }
     out[146] = clamp01(visible_count as f32 / 6.0);
     out[147] = clamp01(threat_count as f32 / 8.0);
-    out[148] = clamp01(world.tanks.iter().filter(|t| t.alive && t.id != tank.id).count() as f32 / 7.0);
+    out[148] = clamp01(close_count as f32 / 4.0);
     // Reserved normalized health urgency makes low-HP retreat easy to learn.
     out[151] = 1.0 - out[0];
 }

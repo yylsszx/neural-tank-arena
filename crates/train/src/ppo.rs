@@ -509,19 +509,21 @@ fn collect_focal(
     let mut vhidden = [0.0f32; VH];
 
     for _step in 0..steps {
-        let focal = &world.tanks[0];
-        let before = Snap {
-            kills: focal.kills,
-            deaths: focal.deaths,
-            dmg_dealt: focal.dmg_dealt,
-            dmg_taken: focal.dmg_taken,
-            shots: focal.shots,
-            hits: focal.hits,
-            alive: focal.alive,
+        let before = {
+            let focal = &world.tanks[0];
+            Snap {
+                kills: focal.kills,
+                deaths: focal.deaths,
+                dmg_dealt: focal.dmg_dealt,
+                dmg_taken: focal.dmg_taken,
+                shots: focal.shots,
+                hits: focal.hits,
+                alive: focal.alive,
+            }
         };
         let mut act = Action::default();
         let mut value = 0.0f32;
-        if focal.alive {
+        if before.alive {
             world.observe_tank(0, &mut obs);
             act = policy.sample(&obs, rng);
             value = critic.forward(&obs, &mut vhidden);
@@ -550,6 +552,14 @@ fn collect_focal(
             }
         }
 
+        // Demonstration label must describe the same state the policy saw:
+        // compute it before physics advances, never from the post-step world.
+        let dodge_teacher = if before.alive {
+            urgent_dodge_demo(&world, &world.tanks[0], 0)
+        } else {
+            None
+        };
+
         world.step_control();
         if before.alive {
             let after = &world.tanks[0];
@@ -558,9 +568,10 @@ fn collect_focal(
             reward += 0.060 * (after.dmg_dealt - before.dmg_dealt);
             reward -= if survival { 0.085 } else { 0.045 }
                 * (after.dmg_taken - before.dmg_taken);
-            reward -= 1.1 * (after.hits - before.hits) as f32;
-            reward += 12.0 * (after.kills - before.kills) as f32;
+            // hits counts shots this tank landed on enemies, so it is a
+            // positive signal only. Damage taken already covers being hit.
             reward += 0.9 * (after.hits - before.hits) as f32;
+            reward += 12.0 * (after.kills - before.kills) as f32;
             reward -= 0.006 * (after.shots - before.shots) as f32;
             if died {
                 reward -= if survival { 10.0 } else { 8.0 };
@@ -573,7 +584,6 @@ fn collect_focal(
                     .count();
                 reward += if survival { 1.15 } else { 0.65 } * ev as f32;
             }
-            let dodge_teacher = urgent_dodge_demo(&world, after, 0);
             batch.push(Step {
                 obs,
                 act,
