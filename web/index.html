@@ -2,8 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#04070d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Neural Tank Arena — Autonomous Armored Division</title>
   <meta name="description" content="Eight tanks. Eight independently evolved neural policies. A real-time autonomous battle simulation written in Rust and compiled to WebAssembly." />
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
@@ -27,16 +30,18 @@
       <p class="sub">EIGHT TANKS&nbsp;&nbsp;·&nbsp;&nbsp;EIGHT BRAINS&nbsp;&nbsp;·&nbsp;&nbsp;ZERO HUMANS</p>
       <div class="progress"><div class="bar"></div></div>
       <div class="status">CALIBRATING NEURAL CORES</div>
-      <div class="meta">RUST / WEBASSEMBLYRUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;·RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;5 TERRAIN ARCHETYPESRUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;·RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;LIVE SELF-EVOLUTIONRUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;·RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;PILOT A TANK</div>
+      <div class="meta">RUST / WEBASSEMBLY · TIERED CONE VISION · FIVE NEURAL SKILLS · WARDEN ORDER-KEEPER · CLOUD-DELIVERED MODEL · LIVE SELF-EVOLUTION · TABLET TOUCH CONTROLS · CLOUDFLARE EDGE</div>
     </div>
     <div class="corners"><i></i><i></i><i></i><i></i></div>
   </div>
 
   <script src="./mq_js_bundle.js"></script>
+  <input type="file" id="guardianFile" accept="application/json,.json" style="display:none" />
   <script>
-    // --- Neural Tank Arena persistence plugin for miniquad ---------------
-    // Exposes localStorage (and a JSON download) to the wasm module through
-    // the official miniquad plugin interface. Backs the live self-evolution.
+    // --- Neural Tank Arena persistence + model-delivery plugin --------
+    // Exposes localStorage, the ?guardian=<url> hook and a file picker
+    // to the wasm module through the official miniquad plugin interface.
+    // Backs the live self-evolution and the Warden's hot-swappable brain.
     (function () {
       if (typeof miniquad_add_plugin !== "function") return;
       var KEY = "nta_evolved_v4";
@@ -70,6 +75,49 @@
               a.click();
               setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
             } catch (e) { console.warn(e); }
+          };
+          // High-resolution clock for the warden's live inference meter
+          // (std::time::Instant is unavailable on wasm32).
+          importObject.env.nta_perf_now = function () {
+            return performance.now();
+          };
+          // -- Warden model delivery -------------------------------------
+          // Custom guardian model URL from ?guardian=... (lets any
+          // hosted Brain pack drive the order-keeper).
+          importObject.env.nta_guardian_url = function (ptr, cap) {
+            try {
+              var url = new URLSearchParams(location.search).get("guardian") || "";
+              if (!url) return -1;
+              var bytes = new TextEncoder().encode(url);
+              if (bytes.length > cap) return -2;
+              new Uint8Array(wasm_memory.buffer, ptr, bytes.length).set(bytes);
+              return bytes.length;
+            } catch (e) { return -1; }
+          };
+          // Open the local model-file picker (dev console button).
+          var pendingModel = null;
+          var fileInput = document.getElementById("guardianFile");
+          if (fileInput) {
+            fileInput.addEventListener("change", function () {
+              var f = fileInput.files && fileInput.files[0];
+              if (!f) return;
+              var r = new FileReader();
+              r.onload = function () { pendingModel = String(r.result); };
+              r.readAsText(f);
+              fileInput.value = "";
+            });
+          }
+          importObject.env.nta_pick_file = function () {
+            if (fileInput) fileInput.click();
+          };
+          // Poll the picked model text into wasm memory (once).
+          importObject.env.nta_poll_model = function (ptr, cap) {
+            if (pendingModel == null) return -1;
+            var bytes = new TextEncoder().encode(pendingModel);
+            pendingModel = null;
+            if (bytes.length > cap) return -2;
+            new Uint8Array(wasm_memory.buffer, ptr, bytes.length).set(bytes);
+            return bytes.length;
           };
         },
       });

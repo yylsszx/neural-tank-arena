@@ -12,7 +12,9 @@ pub const BULLET_DAMAGE: f32 = 21.0;
 pub const BULLET_LIFE: f32 = 2.0;
 pub const TANK_HP: f32 = 120.0;
 pub const RESPAWN_DELAY: f32 = 2.4;
-pub const SPAWN_SHIELD: f32 = 1.6;
+/// Spawn protection window (v5: 2.0s, up from 1.6 - cuts spawn-kill abuse
+/// without changing trained behaviours materially).
+pub const SPAWN_SHIELD: f32 = 2.0;
 
 /// Number of network-driven combat skills (dash, shield, repair, smoke, EMP).
 pub const SKILL_COUNT: usize = 5;
@@ -43,6 +45,58 @@ pub const EMP_CD: f32 = 18.0;
 pub const EMP_TIME: f32 = 1.0;
 pub const EMP_RADIUS: f32 = 240.0;
 
+// -- Warden: the arena's autonomous order-keeper ---------------------------
+/// Hit points of the Warden hull (it must be a credible, hard target).
+pub const WARDEN_HP: f32 = 420.0;
+/// Fraction of shell damage the Warden's armour actually takes.
+pub const WARDEN_ARMOR: f32 = 0.26;
+/// Warden suppression shell damage (suppress, not execute).
+pub const WARDEN_SHELL_DMG: f32 = 7.0;
+/// Warden rapid suppression-cannon cooldown.
+pub const WARDEN_FIRE_CD: f32 = 0.30;
+/// Warden shell velocity (cracking fast so suppression lands).
+pub const WARDEN_BULLET_SPEED: f32 = 640.0;
+/// Warden top speed (a touch faster than brawlers so it *can* enforce).
+pub const WARDEN_SPEED: f32 = 205.0;
+/// Warden redeploy delay after being put down (seconds).
+pub const WARDEN_RESPAWN: f32 = 9.0;
+/// Warden heavy EMP: longer freeze than the brawler burst.
+pub const WARDEN_EMP_TIME: f32 = 2.1;
+pub const WARDEN_EMP_RADIUS: f32 = 300.0;
+
+/// Combat role. Brawlers play the free-for-all; the Warden is a neutral,
+/// non-scoring AI order-keeper whose duties are breaking stalemates,
+/// camping and pile-ons. It is driven by its own cloud-delivered model.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    Brawler,
+    Warden,
+}
+
+impl Default for Role {
+    fn default() -> Self {
+        Role::Brawler
+    }
+}
+
+impl Role {
+    #[inline]
+    pub fn is_warden(self) -> bool {
+        self == Role::Warden
+    }
+}
+
+/// Full-health reference used to normalise hit points in observations,
+/// per role.
+#[inline]
+pub fn hp_cap(role: Role) -> f32 {
+    if role.is_warden() {
+        WARDEN_HP
+    } else {
+        TANK_HP
+    }
+}
+
 /// Runtime-tunable combat parameters. Defaults mirror the classic constants;
 /// the developer panel mutates these live so one can replay "what if" balance
 /// questions without rebuilding.
@@ -67,6 +121,27 @@ pub struct Tuning {
     pub emp_time: f32,
     pub smoke_radius: f32,
     pub smoke_life: f32,
+    // -- Warden (order-keeper) tuning ---------------------------------------
+    /// Master switch: is the Warden fielded at all.
+    pub warden_enabled: bool,
+    /// Warden enforcement heat: scales speed, fire rate and EMP reach
+    /// (0.3 laconic patrol .. 1.5 riot police).
+    pub warden_aggression: f32,
+    /// Warden hull hit points.
+    pub warden_hp: f32,
+    /// Fraction of shell damage the Warden armour takes.
+    pub warden_armor: f32,
+    /// Warden suppression shell damage.
+    pub warden_shell_damage: f32,
+    /// Warden cannon cooldown before heat scaling.
+    pub warden_fire_cooldown: f32,
+    /// Warden top speed before heat scaling.
+    pub warden_speed: f32,
+    /// Warden redeploy delay.
+    pub warden_respawn: f32,
+    /// Warden heavy EMP freeze / radius.
+    pub warden_emp_time: f32,
+    pub warden_emp_radius: f32,
 }
 
 impl Default for Tuning {
@@ -91,6 +166,16 @@ impl Default for Tuning {
             emp_time: EMP_TIME,
             smoke_radius: SMOKE_RADIUS,
             smoke_life: SMOKE_LIFE,
+            warden_enabled: true,
+            warden_aggression: 1.0,
+            warden_hp: WARDEN_HP,
+            warden_armor: WARDEN_ARMOR,
+            warden_shell_damage: WARDEN_SHELL_DMG,
+            warden_fire_cooldown: WARDEN_FIRE_CD,
+            warden_speed: WARDEN_SPEED,
+            warden_respawn: WARDEN_RESPAWN,
+            warden_emp_time: WARDEN_EMP_TIME,
+            warden_emp_radius: WARDEN_EMP_RADIUS,
         }
     }
 }
@@ -182,6 +267,8 @@ pub struct Tank {
     pub spawn_index: usize,
     pub alive_time: f32,
     pub color_index: usize,
+    /// Brawler (scores the round) or Warden (neutral order-keeper).
+    pub role: Role,
     /// Remaining cooldown per skill (0 = ready).
     pub skill_cd: [f32; SKILL_COUNT],
     /// Remaining active time per skill (dash / shield / repair / smoke / emp-self).
@@ -205,6 +292,11 @@ pub struct Tank {
 }
 
 impl Tank {
+    #[inline]
+    pub fn is_warden(&self) -> bool {
+        self.role.is_warden()
+    }
+
     pub fn accuracy(&self) -> f32 {
         if self.shots == 0 {
             0.0

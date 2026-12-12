@@ -67,22 +67,30 @@ impl Evolution {
         let mut generation_done = false;
         let mut spent = 0usize;
         while spent < budget {
-            // One hidden battle tick: every tank is driven by its brain.
-            for i in 0..POP {
-                if !self.world.tanks[i].alive {
-                    self.world.tanks[i].control = Control::IDLE;
-                    continue;
+            // One hidden battle tick (borrow-split: the population is only
+            // read while the hidden world is mutated, so brains never have
+            // to be cloned per tick - a clone per tank per tick used to
+            // churn ~20MB of allocations every frame and tank the framerate).
+            {
+                let Self {
+                    population, world, ..
+                } = self;
+                for i in 0..POP {
+                    if !world.tanks[i].alive {
+                        world.tanks[i].control = Control::IDLE;
+                        continue;
+                    }
+                    let brain = &population[i];
+                    let mut obs = [0.0f32; INPUTS];
+                    world.observe_tank(i, &mut obs);
+                    let mut hidden = [0.0f32; HIDDEN];
+                    let mut out = [0.0f32; OUTPUTS];
+                    brain.forward(&obs, &mut hidden, &mut out);
+                    world.tanks[i].control = Control::from_outputs(&out);
                 }
-                let brain = self.population[i].clone();
-                let mut obs = [0.0f32; INPUTS];
-                self.world.observe_tank(i, &mut obs);
-                let mut hidden = [0.0f32; HIDDEN];
-                let mut out = [0.0f32; OUTPUTS];
-                brain.forward(&obs, &mut hidden, &mut out);
-                self.world.tanks[i].control = Control::from_outputs(&out);
+                world.step(TICK);
+                world.clear_events();
             }
-            self.world.step(TICK);
-            self.world.clear_events();
             self.ticks_left -= 1;
             spent += 1;
             if self.ticks_left == 0 {

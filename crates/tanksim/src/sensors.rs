@@ -195,7 +195,7 @@ pub fn observe(
     out: &mut [f32; INPUTS],
 ) {
     let tank: &Tank = me;
-    out[0] = (tank.hp / crate::tank::TANK_HP).clamp(0.0, 1.0);
+    out[0] = (tank.hp / crate::tank::hp_cap(tank.role)).clamp(0.0, 1.0);
     out[1] = clamp01(tank.cooldown / FIRE_COOLDOWN);
     let forward = tank.vel.dot(Vec2::from_angle(tank.body_ang));
     out[2] = (forward / MAX_SPEED).clamp(-1.0, 1.0);
@@ -294,7 +294,7 @@ pub fn observe(
                 out[base + 2] = clamp01(*dist / VIEW_RANGE);
                 out[base + 3] = (radial / 500.0).clamp(-1.0, 1.0);
                 out[base + 4] = (tangential / 500.0).clamp(-1.0, 1.0);
-                out[base + 5] = clamp01(other.hp / crate::tank::TANK_HP);
+                out[base + 5] = clamp01(other.hp / crate::tank::hp_cap(other.role));
                 any_visible = true;
                 if nearest_visible.map(|(bd, _)| *dist < bd).unwrap_or(true) {
                     nearest_visible = Some((*dist, *idx));

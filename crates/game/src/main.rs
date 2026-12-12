@@ -3,6 +3,7 @@ mod dev;
 mod fx;
 mod render;
 mod theme;
+mod touch;
 mod ui;
 
 use macroquad::prelude::*;
@@ -30,9 +31,61 @@ pub struct Banner {
     pub color: Color,
 }
 
-/// Ticks of hidden evolution work per frame (about 0.8s of simulated battle
-/// per frame - tuned so the visible battle stays at full framerate).
-const EVO_BUDGET: usize = 48;
+/// Live state of the Warden's downloadable "small model": a 94-144-9 MLP
+/// policy (NOT an LLM, ~13k params, a few tens of KB) that decides the
+/// order-keeper's actions in microseconds. The default brain is downloaded
+/// from the cloud the page is served from; the compiled-in checkpoint is
+/// the offline fallback, and the dev console can hot-swap in any other
+/// Brain pack (cloud URL reload or a local JSON file).
+pub struct WardenState {
+    pub brain: tanksim::nn::Brain,
+    /// Provenance label: CLOUD / EMBEDDED / URL / FILE.
+    pub source: &'static str,
+    /// Where the model was actually fetched from.
+    pub origin: String,
+    pub meta_note: String,
+    pub hidden: [f32; HIDDEN],
+    pub out: [f32; OUTPUTS],
+    /// Decisions made since this model was loaded.
+    pub decisions: u64,
+    /// EMA of per-decision inference wall time (microseconds).
+    pub infer_us: f32,
+    /// The compiled-in factory model (offline fallback / hot-swap target).
+    pub factory: tanksim::nn::Brain,
+}
+
+impl WardenState {
+    fn new(
+        brain: tanksim::nn::Brain,
+        factory: tanksim::nn::Brain,
+        source: &'static str,
+        origin: &str,
+        note: &str,
+    ) -> Self {
+        Self {
+            brain,
+            source,
+            origin: origin.to_string(),
+            meta_note: note.to_string(),
+            hidden: [0.0; HIDDEN],
+            out: [0.0; OUTPUTS],
+            decisions: 0,
+            infer_us: 0.0,
+            factory,
+        }
+    }
+}
+
+/// Hidden evolution budget per frame, derived from the resolved quality
+/// tier (AUTO governor): full speed when smooth, starved when the visible
+/// framerate sags - the visible battle always wins over the hidden trainer.
+pub fn evo_budget(app: &App) -> usize {
+    match app.dev.resolved {
+        0 => 48,
+        1 => 24,
+        _ => 8,
+    }
+}
 
 pub struct App {
     pub brains: Vec<Brain>,
@@ -72,12 +125,20 @@ pub struct App {
     pub last_obs: [f32; tanksim::nn::INPUTS],
     /// Raw mouse position from the previous frame (free-camera pan).
     pub last_mouse: (f32, f32),
+    /// The Warden order-keeper's cloud-delivered model (None = not loaded).
+    pub warden: Option<WardenState>,
+    /// Set by the dev console to re-fetch the cloud model next frame.
+    pub warden_reload: bool,
+    /// Poll timer for the JS file-picker model bridge.
+    pub warden_poll_t: f32,
+    /// Tablet-first touch controls (virtual sticks, buttons, gestures).
+    pub touch: touch::TouchState,
     track_accum: f32,
     skill_fx_accum: f32,
 }
 
 impl App {
-    fn new(fonts: Fonts, sfx: Option<Sfx>, pack: BrainPack) -> Self {
+    fn new(fonts: Fonts, sfx: Option<Sfx>, pack: BrainPack, warden: Option<WardenState>) -> Self {
         assert!(pack.brains.len() >= 8, "need 8 evolved brains");
         assert!(
             pack.brains[0].is_valid() && pack.meta.inputs == INPUTS && pack.meta.outputs == OUTPUTS,
@@ -124,6 +185,10 @@ impl App {
             terrain: TerrainCache::new(),
             last_obs: [0.0; tanksim::nn::INPUTS],
             last_mouse: (0.0, 0.0),
+            warden,
+            warden_reload: false,
+            warden_poll_t: 0.0,
+            touch: touch::TouchState::new(),
             track_accum: 0.0,
             skill_fx_accum: 0.0,
         }
@@ -145,6 +210,9 @@ impl App {
         let seed = ((get_time() * 1_000_000.0) as u64) ^ 0x9E37_79B9_7F4A_7C15;
         self.world = World::new(seed, 8, 8, 12);
         self.world.clear_events();
+        if self.world.tuning.warden_enabled && self.warden.is_some() {
+            self.world.spawn_warden();
+        }
         self.fx.clear();
         self.feed.clear();
         self.accum = 0.0;
@@ -182,6 +250,36 @@ impl App {
         } else {
             self.fps * 0.92 + inst * 0.08
         };
+        // Quality governor: drives FX density/cap and the hidden evolution
+        // budget from the measured framerate (AUTO) or the manual pick.
+        self.dev.auto_step(dt, self.fps);
+        let (density, cap) = self.dev.fx();
+        self.fx.density = density;
+        self.fx.cap = cap;
+        // Poll the JS file-picker bridge for a picked warden model JSON.
+        self.warden_poll_t -= dt;
+        if self.warden_poll_t <= 0.0 {
+            self.warden_poll_t = 0.5;
+            if let Some(text) = warden_poll_picked_model() {
+                let origin = "local file";
+                let ok = self.swap_warden_model(&text, "FILE", origin);
+                let pos = self
+                    .world
+                    .warden_index()
+                    .map(|i| self.world.tanks[i].pos)
+                    .unwrap_or(Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5));
+                self.fx.float(
+                    pos + Vec2::new(0.0, -30.0),
+                    if ok {
+                        "MODEL FILE HOT-SWAPPED"
+                    } else {
+                        "INVALID MODEL FILE"
+                    },
+                    if ok { warden_col(1.0) } else { col(C_RED, 1.0) },
+                    10.0,
+                );
+            }
+        }
         self.fx.update(dt);
         for f in self.hit_flash.iter_mut() {
             *f = (*f - dt * 7.5).max(0.0);
@@ -199,6 +297,11 @@ impl App {
         self.camera.update(dt);
 
         self.handle_input();
+        // Touch gestures: sticks, taps, pinch zoom and camera pan.
+        {
+            let p = Painter::new();
+            touch::update(self, &p);
+        }
         // Dev panel interactions that need held-button state (sliders).
         dev::handle_drag(self);
 
@@ -245,8 +348,9 @@ impl App {
                 self.evolution.as_mut().unwrap().generation = self.dev.evolve_start_gen;
             }
             let mut applied = false;
+            let budget = evo_budget(self);
             if let Some(evo) = self.evolution.as_mut() {
-                let gen_done = evo.advance(EVO_BUDGET);
+                let gen_done = evo.advance(budget);
                 if gen_done {
                     self.evolve_pending = Some(evo.population().to_vec());
                     self.dev.evolve_start_gen = evo.generation;
@@ -280,17 +384,18 @@ impl App {
         }
     }
 
-    /// Translate live keyboard/mouse state into a Control for the player tank.
+    /// Translate live keyboard/mouse/touch state into a Control for the
+    /// player tank.
     fn build_player_control(&mut self, pid: usize) {
         let t = &self.world.tanks[pid];
-        let throttle = if is_key_down(KeyCode::W) {
+        let mut throttle = if is_key_down(KeyCode::W) {
             1.0
         } else if is_key_down(KeyCode::S) {
             -1.0
         } else {
             0.0
         };
-        let steer = if is_key_down(KeyCode::D) {
+        let mut steer = if is_key_down(KeyCode::D) {
             1.0
         } else if is_key_down(KeyCode::A) {
             -1.0
@@ -303,8 +408,10 @@ impl App {
         let view = View::new(&self.camera, Vec2::ZERO);
         let m = view.world((mx - p.ox) / p.s, (my - p.oy) / p.s);
         let aim = wrap_pi((m - t.pos).angle() - t.turret_ang);
-        let turret = (aim * 3.0).clamp(-1.0, 1.0);
-        let fire = is_mouse_button_down(MouseButton::Left);
+        let mut turret = (aim * 3.0).clamp(-1.0, 1.0);
+        let mut fire = is_mouse_button_down(MouseButton::Left);
+        // Virtual sticks / buttons merge on top (tablet pilot).
+        touch::apply_drive(self, &mut throttle, &mut steer, &mut turret, &mut fire);
         let mut skills = self.player_skills;
         for k in 0..5 {
             let key = match k {
@@ -341,6 +448,7 @@ impl App {
             dev,
             last_obs,
             focus,
+            warden,
             ..
         } = self;
         *skill_fx_accum += TICK;
@@ -371,6 +479,29 @@ impl App {
             }
             brains[b].forward(&obs, &mut hidden[b], &mut outputs[b]);
             world.tanks[i].control = Control::from_outputs(&outputs[b]);
+        }
+        // The Warden's own cloud-delivered model drives the order-keeper:
+        // one forward pass per tick (~microseconds) measured live so the
+        // dev panel can prove the small model really decides in real time.
+        if let Some(w) = warden {
+            if let Some(wi) = world.warden_index() {
+                if world.tanks[wi].alive {
+                    let t0 = now_us();
+                    let mut obs = [0.0f32; INPUTS];
+                    world.observe_tank(wi, &mut obs);
+                    w.brain.forward(&obs, &mut w.hidden, &mut w.out);
+                    world.tanks[wi].control = Control::from_outputs(&w.out);
+                    let us = (now_us() - t0) as f32;
+                    w.infer_us = if w.infer_us <= 0.0 {
+                        us
+                    } else {
+                        w.infer_us * 0.95 + us * 0.05
+                    };
+                    w.decisions += 1;
+                } else {
+                    world.tanks[wi].control = Control::IDLE;
+                }
+            }
         }
         // Continuous skill side-FX (throttled): dash streaks, repair sparks,
         // EMP-stun arcs on frozen turrets.
@@ -418,12 +549,49 @@ impl App {
         (1.0 - center.dist(pos) / (tanksim::WORLD_W * 0.95)).clamp(0.14, 1.0)
     }
 
+    /// Color of a unit by index (the Warden wears its own silver livery).
+    fn unit_color(&self, i: usize) -> Color {
+        if i < self.world.tanks.len() && self.world.tanks[i].is_warden() {
+            warden_col(1.0)
+        } else {
+            tank_color(i)
+        }
+    }
+
+    /// Callsign of a unit by index.
+    fn callsign_of(&self, i: usize) -> &'static str {
+        if i < self.world.tanks.len() && self.world.tanks[i].is_warden() {
+            "WARDEN"
+        } else {
+            callsign(i)
+        }
+    }
+
+    /// Hot-swap the Warden's brain from a BrainPack JSON text. Validates the
+    /// network shape so nothing incompatible can ever reach the world.
+    fn swap_warden_model(&mut self, text: &str, source: &'static str, origin: &str) -> bool {
+        let Some((brain, note)) = parse_warden_pack(text) else {
+            return false;
+        };
+        if let Some(w) = self.warden.as_mut() {
+            w.brain = brain;
+            w.source = source;
+            w.origin = origin.to_string();
+            w.meta_note = note;
+            w.decisions = 0;
+            w.infer_us = 0.0;
+            w.hidden = [0.0; HIDDEN];
+            w.out = [0.0; OUTPUTS];
+        }
+        true
+    }
+
     fn process_events(&mut self) {
         let events = self.world.take_events();
         for ev in events {
             match ev {
                 Event::Shot { tank, pos, angle } => {
-                    let c = tank_color(tank);
+                    let c = self.unit_color(tank);
                     self.fx.muzzle(pos, angle, c);
                     self.fx.add_shake(0.3);
                     let v = self.volume_at(pos) * 0.42;
@@ -432,7 +600,7 @@ impl App {
                     }
                 }
                 Event::Hit { tank, pos, .. } => {
-                    let c = tank_color(tank);
+                    let c = self.unit_color(tank);
                     self.fx.hit(pos, c);
                     if tank < self.hit_flash.len() {
                         self.hit_flash[tank] = 1.0;
@@ -454,25 +622,43 @@ impl App {
                     victim,
                     pos,
                 } => {
-                    self.fx.explosion(pos, tank_color(victim));
-                    self.fx.add_shake(6.0);
+                    let victim_warden = victim < self.world.tanks.len()
+                        && self.world.tanks[victim].is_warden();
+                    let killer_warden = killer < self.world.tanks.len()
+                        && self.world.tanks[killer].is_warden();
+                    let vcol = if victim_warden {
+                        warden_col(1.0)
+                    } else {
+                        tank_color(victim)
+                    };
+                    self.fx.explosion(pos, vcol);
+                    self.fx.add_shake(if victim_warden { 10.0 } else { 6.0 });
                     if self.dev.slowmo {
-                        self.slowmo_t = 0.35;
+                        self.slowmo_t = if victim_warden { 0.5 } else { 0.35 };
                     }
-                    self.feed.push(FeedEntry {
-                        killer,
-                        victim,
-                        t: self.clock,
-                    });
-                    if self.feed.len() > 12 {
-                        self.feed.remove(0);
+                    // Only brawler-vs-brawler frags go to the kill feed;
+                    // Warden business is announced by its own floaters.
+                    if !victim_warden && !killer_warden {
+                        self.feed.push(FeedEntry {
+                            killer,
+                            victim,
+                            t: self.clock,
+                        });
+                        if self.feed.len() > 12 {
+                            self.feed.remove(0);
+                        }
                     }
-                    self.fx.float(
-                        pos + Vec2::new(0.0, -8.0),
-                        &format!("{} DOWN", callsign(victim)),
-                        tank_color(victim),
-                        9.5,
-                    );
+                    let vname = if victim_warden {
+                        "WARDEN"
+                    } else {
+                        callsign(victim)
+                    };
+                    let note = if killer_warden && !victim_warden {
+                        format!("SUPPRESSED — {} DOWN", vname)
+                    } else {
+                        format!("{} DOWN", vname)
+                    };
+                    self.fx.float(pos + Vec2::new(0.0, -8.0), &note, vcol, 9.5);
                     let v = self.volume_at(pos) * 0.75;
                     if let Some(sfx) = &mut self.sfx {
                         sfx.play(SfxKind::Boom, v);
@@ -499,7 +685,7 @@ impl App {
                     let _ = tank;
                 }
                 Event::Skill { tank, kind } => {
-                    let c = tank_color(tank);
+                    let c = self.unit_color(tank);
                     let pos = self.world.tanks[tank].pos;
                     match kind {
                         0 => {
@@ -570,9 +756,22 @@ impl App {
                     }
                 }
                 Event::Respawn { tank, pos } => {
-                    self.fx.respawn(pos, tank_color(tank));
+                    self.fx.respawn(pos, self.unit_color(tank));
                     if let Some(sfx) = &mut self.sfx {
                         sfx.play(SfxKind::Spawn, 0.3);
+                    }
+                }
+                Event::WardenDeploy { pos } => {
+                    self.fx.skill_ring(pos, warden_col(1.0), 30);
+                    self.fx.float(
+                        pos + Vec2::new(0.0, -40.0),
+                        "WARDEN ONLINE",
+                        warden_col(1.0),
+                        11.0,
+                    );
+                    self.fx.add_shake(4.0);
+                    if let Some(sfx) = &mut self.sfx {
+                        sfx.play(SfxKind::Spawn, 0.55);
                     }
                 }
                 Event::RoundStart { round, map_seed, map_kind } => {
@@ -613,8 +812,8 @@ impl App {
                 Event::RoundEnd { winner } => {
                     let (title, color) = match winner {
                         Some(w) => (
-                            format!("{} TAKES THE SECTOR", callsign(w)),
-                            tank_color(w),
+                            format!("{} TAKES THE SECTOR", self.callsign_of(w)),
+                            self.unit_color(w),
                         ),
                         None => ("SECTOR TIME EXPIRED".to_string(), col(C_ORANGE, 1.0)),
                     };
@@ -720,7 +919,13 @@ impl App {
         let (mx, my) = mouse_position();
         let bx = (mx - p.ox) / p.s;
         let by = (my - p.oy) / p.s;
-        let click = is_mouse_button_pressed(MouseButton::Left);
+        // A confirmed touch tap behaves exactly like a mouse click.
+        let tap = self.touch.consume_tap();
+        let (bx, by) = match tap {
+            Some((tx, ty)) => (tx, ty),
+            None => (bx, by),
+        };
+        let click = is_mouse_button_pressed(MouseButton::Left) || tap.is_some();
 
         // Dev panel first: it swallows actual clicks inside its own frame.
         if self.dev.open && click {
@@ -763,7 +968,28 @@ impl App {
                 self.click_sound();
                 return;
             }
-            for i in 0..self.world.tanks.len() {
+            if ui::pilot_rect().contains(m) {
+                // Possess / release the focused tank (same as the P key).
+                let next = match self.player {
+                    Some(i) => {
+                        let _ = i;
+                        None
+                    }
+                    None => Some(self.focus.unwrap_or(0)),
+                };
+                if let Some(pid) = next {
+                    self.focus = Some(pid);
+                }
+                self.player = next;
+                if self.player.is_some() {
+                    self.camera.mode = CamMode::Focus;
+                }
+                self.click_sound();
+                return;
+            }
+            // The side panel shows 8 brawler cards; the Warden gets its own
+            // status lines in the panel footer (inspect it via dev console).
+            for i in 0..self.world.tanks.len().min(8) {
                 if ui::card_rect(i).contains(m) {
                     self.focus = if self.focus == Some(i) { None } else { Some(i) };
                     self.click_sound();
@@ -877,6 +1103,7 @@ impl App {
             spawn_index: 0,
             alive_time: 0.0,
             color_index: id,
+            role: tanksim::Role::Brawler,
             skill_cd: [0.0; tanksim::SKILL_COUNT],
             skill_t: [0.0; tanksim::SKILL_COUNT],
             emp_t: 0.0,
@@ -926,6 +1153,8 @@ impl App {
         }
         let view = View::new(&self.camera, shake);
         render::draw_arena(self, &p, &view);
+        // On-screen pilot controls (virtual sticks, fire + skill buttons).
+        touch::draw_controls(self, &p);
         if self.paused && self.started {
             ui::draw_pause_overlay(self, &p);
         }
@@ -940,11 +1169,24 @@ impl App {
 }
 
 fn window_conf() -> Conf {
+    // Dev/testing override so the compact tablet layout can be verified on
+    // desktop (e.g. NTA_WIN_W=1180 NTA_WIN_H=820 emulates an iPad screen).
+    let w = std::env::var("NTA_WIN_W")
+        .ok()
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or(1600);
+    let h = std::env::var("NTA_WIN_H")
+        .ok()
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or(900);
     Conf {
         window_title: "Neural Tank Arena".to_string(),
-        window_width: 1600,
-        window_height: 900,
-        high_dpi: false,
+        window_width: w,
+        window_height: h,
+        // HiDPI: render at the device pixel ratio so the HUD, text and
+        // battlefield render 1:1 on retina / tablet displays instead of
+        // being upscaled into a smear (the "blurry UI" bug).
+        high_dpi: true,
         fullscreen: false,
         sample_count: 4,
         ..Default::default()
@@ -976,14 +1218,167 @@ pub fn pack_now(app: &App) -> BrainPack {
     }
 }
 
+/// Cross-platform microsecond clock for the warden inference meter:
+/// performance.now() through the JS bridge on web (Instant would panic on
+/// wasm32 - std::time is unsupported there), SystemTime on desktop.
+pub fn now_us() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[link(wasm_import_module = "env")]
+        extern "C" {
+            fn nta_perf_now() -> f64;
+        }
+        unsafe { nta_perf_now() * 1000.0 }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1e6)
+            .unwrap_or(0.0)
+    }
+}
+
 fn callsign(i: usize) -> &'static str {
     CALLSIGNS[i % CALLSIGNS.len()]
+}
+
+// ---------------------------------------------------------------------------
+// Warden model delivery. Default: download the small non-LLM policy from the
+// CDN the page is served from. Fallback: the compiled-in checkpoint. The dev
+// console can hot-swap in any other Brain pack (JSON) via a cloud reload or
+// a local file, and `?guardian=<url>` points the boot fetch anywhere.
+// ---------------------------------------------------------------------------
+const GUARDIAN_CLOUD_PATH: &str = "./guardian.json";
+
+/// Validate + extract a warden brain from a BrainPack JSON text.
+fn parse_warden_pack(text: &str) -> Option<(tanksim::nn::Brain, String)> {
+    let pack: tanksim::nn::BrainPack = serde_json::from_str(text).ok()?;
+    if pack.brains.is_empty() || !pack.brains[0].is_valid() {
+        return None;
+    }
+    if pack.meta.inputs != INPUTS || pack.meta.hidden != HIDDEN || pack.meta.outputs != OUTPUTS {
+        return None;
+    }
+    Some((pack.brains[0].clone(), pack.meta.note))
+}
+
+// JS-side bridge: the page can hand the wasm a custom guardian model URL
+// (?guardian=...), open a file picker, and deliver a picked JSON file.
+#[cfg(target_arch = "wasm32")]
+mod warden_bridge {
+    #[link(wasm_import_module = "env")]
+    extern "C" {
+        pub fn nta_guardian_url(ptr: *mut u8, cap: u32) -> i32;
+        pub fn nta_pick_file();
+        pub fn nta_poll_model(ptr: *mut u8, cap: u32) -> i32;
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(static_mut_refs)]
+static mut WARDEN_BUF: [u8; 512 * 1024] = [0u8; 512 * 1024];
+
+/// Custom guardian model URL (from ?guardian= on web, NTA_GUARDIAN_URL env
+/// on desktop). None when the default cloud model should be used.
+fn warden_custom_url() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let len = warden_bridge::nta_guardian_url(
+            WARDEN_BUF.as_mut_ptr(),
+            WARDEN_BUF.len() as u32,
+        );
+        if len <= 0 {
+            return None;
+        }
+        let s = std::slice::from_raw_parts(WARDEN_BUF.as_ptr(), len as usize);
+        String::from_utf8(s.to_vec()).ok().filter(|s| !s.is_empty())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var("NTA_GUARDIAN_URL").ok().filter(|s| !s.is_empty())
+    }
+}
+
+/// Open the browser file picker for a warden model JSON (web only).
+fn warden_pick_file() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        warden_bridge::nta_pick_file();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        println!("warden model file picking is a web feature");
+    }
+}
+
+/// Poll the JS bridge for a user-picked warden model JSON (web only).
+fn warden_poll_picked_model() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let len = warden_bridge::nta_poll_model(WARDEN_BUF.as_mut_ptr(), WARDEN_BUF.len() as u32);
+        if len <= 0 {
+            return None;
+        }
+        let s = std::slice::from_raw_parts(WARDEN_BUF.as_ptr(), len as usize);
+        String::from_utf8(s.to_vec()).ok()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+async fn load_warden_model() -> Option<WardenState> {
+    // The compiled-in factory model: always present so the Warden works
+    // even fully offline (regenerate with `train --mode warden`).
+    let (factory, factory_note) = parse_warden_pack(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/guardian.json"
+    )))
+    .expect("compiled-in warden model missing or invalid: run `train --mode warden` first");
+    // 1) A custom URL wins if given (?guardian=... / NTA_GUARDIAN_URL).
+    if let Some(url) = warden_custom_url() {
+        if let Ok(text) = load_string(&url).await {
+            if let Some((brain, note)) = parse_warden_pack(&text) {
+                println!("warden model: custom URL {}", url);
+                return Some(WardenState::new(brain, factory, "URL", &url, &note));
+            }
+        }
+    }
+    // 2) The cloud copy served beside the wasm (the default).
+    if let Ok(text) = load_string(GUARDIAN_CLOUD_PATH).await {
+        if let Some((brain, note)) = parse_warden_pack(&text) {
+            println!("warden model: downloaded from the cloud");
+            return Some(WardenState::new(
+                brain,
+                factory,
+                "CLOUD",
+                GUARDIAN_CLOUD_PATH,
+                &note,
+            ));
+        }
+    }
+    // 3) Compiled-in fallback.
+    println!("warden model: cloud unreachable, using compiled-in checkpoint");
+    let factory_brain = factory.clone();
+    Some(WardenState::new(
+        factory,
+        factory_brain,
+        "EMBEDDED",
+        "compiled-in",
+        &factory_note,
+    ))
 }
 
 #[macroquad::main(window_conf)]
 async fn main() {
     let fonts = Fonts::load();
     let sfx = Sfx::load().await;
+    // Warden model: cloud-first download of the small non-LLM policy,
+    // with the compiled-in checkpoint as the offline fallback.
+    let warden = load_warden_model().await;
     let factory: BrainPack = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../assets/weights.json"
@@ -1002,7 +1397,7 @@ async fn main() {
             }
         }
     }
-    let mut app = App::new(fonts, sfx, pack);
+    let mut app = App::new(fonts, sfx, pack, warden);
     // Debug harness (headless verification): auto-start and dump screenshots.
     let autostart = std::env::var("NTA_AUTOSTART").is_ok();
     let shot_dir = std::env::var("NTA_SHOT_DIR").ok();
@@ -1015,6 +1410,32 @@ async fn main() {
     }
     loop {
         let dt = get_frame_time().clamp(0.0001, 0.05);
+        // Dev-requested cloud model reload (async fetch off the hot path).
+        if app.warden_reload {
+            app.warden_reload = false;
+            match load_string(GUARDIAN_CLOUD_PATH).await {
+                Ok(text) if app.swap_warden_model(&text, "CLOUD", GUARDIAN_CLOUD_PATH) => {
+                    if let Some(pos) = app.world.tanks.first().map(|t| t.pos) {
+                        app.fx.float(
+                            pos + Vec2::new(0.0, -30.0),
+                            "CLOUD MODEL RELOADED",
+                            warden_col(1.0),
+                            10.0,
+                        );
+                    }
+                }
+                _ => {
+                    if let Some(pos) = app.world.tanks.first().map(|t| t.pos) {
+                        app.fx.float(
+                            pos + Vec2::new(0.0, -30.0),
+                            "CLOUD MODEL OFFLINE",
+                            col(C_RED, 1.0),
+                            10.0,
+                        );
+                    }
+                }
+            }
+        }
         app.update(dt);
         app.draw();
         if let Some(dir) = &shot_dir {
@@ -1023,13 +1444,17 @@ async fn main() {
                 shot_timer = 0.0;
                 let img = get_screen_data();
                 let path = format!("{}/shot_{:02}.ppm", dir, shot_index);
-                let mut out: Vec<u8> = format!("P6\n{} {}\n255\n", img.width, img.height)
-                    .into_bytes();
+                let mut out: Vec<u8> =
+                    format!("P6\n{} {}\n255\n", img.width, img.height).into_bytes();
                 out.reserve(img.bytes.len());
-                for px in img.bytes.chunks(4) {
-                    out.push(px[0]);
-                    out.push(px[1]);
-                    out.push(px[2]);
+                // glReadPixels rows run bottom-up: emit them top-down.
+                let row_len = img.width as usize * 4;
+                for row in (0..img.height as usize).rev() {
+                    for px in img.bytes[row * row_len..(row + 1) * row_len].chunks(4) {
+                        out.push(px[0]);
+                        out.push(px[1]);
+                        out.push(px[2]);
+                    }
                 }
                 let _ = std::fs::write(&path, out);
                 shot_index += 1;

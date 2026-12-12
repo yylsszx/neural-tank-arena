@@ -100,6 +100,27 @@ const SLIDERS: [Tun; 10] = [
     Tun::RespawnDelay,
 ];
 
+/// FX quality tier. AUTO resolves to High / Balanced / Lite from the
+/// measured framerate; manual picks are sticky.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Quality {
+    Auto,
+    High,
+    Balanced,
+    Lite,
+}
+
+impl Quality {
+    pub fn label(self) -> &'static str {
+        match self {
+            Quality::Auto => "AUTO",
+            Quality::High => "HIGH",
+            Quality::Balanced => "BALANCED",
+            Quality::Lite => "LITE",
+        }
+    }
+}
+
 pub struct DevState {
     pub open: bool,
     pub show_all_vision: bool,
@@ -110,8 +131,16 @@ pub struct DevState {
     pub evolve_enabled: bool,
     /// Generation counter carried across matches/sessions.
     pub evolve_start_gen: u32,
+    /// FX quality selection (AUTO adapts to the measured framerate).
+    pub quality: Quality,
+    /// Resolved quality tier: 0 high, 1 balanced, 2 lite.
+    pub resolved: u8,
+    /// Whether the FPS / load meter is drawn on the battle view.
+    pub show_fps: bool,
     /// Slider currently being dragged.
     sel_slider: Option<usize>,
+    /// AUTO governor cooldown (seconds between tier changes).
+    auto_timer: f32,
 }
 
 impl DevState {
@@ -124,7 +153,45 @@ impl DevState {
             slowmo: true,
             evolve_enabled: false,
             evolve_start_gen: 0,
+            quality: Quality::Auto,
+            resolved: 0,
+            show_fps: true,
             sel_slider: None,
+            auto_timer: 0.0,
+        }
+    }
+
+    /// AUTO quality governor: drop FX / evolution load when the framerate
+    /// sags, climb back when there is headroom (1.2s hysteresis so it never
+    /// oscillates visibly). The visible battle always wins.
+    pub fn auto_step(&mut self, dt: f32, fps: f32) {
+        if self.quality != Quality::Auto {
+            self.resolved = match self.quality {
+                Quality::High => 0,
+                Quality::Balanced => 1,
+                Quality::Lite => 2,
+                Quality::Auto => self.resolved,
+            };
+            return;
+        }
+        self.auto_timer -= dt;
+        if self.auto_timer > 0.0 {
+            return;
+        }
+        self.auto_timer = 1.2;
+        if fps > 0.0 && fps < 42.0 {
+            self.resolved = (self.resolved + 1).min(2);
+        } else if fps > 56.0 && self.resolved > 0 {
+            self.resolved -= 1;
+        }
+    }
+
+    /// (density, particle cap) for the resolved tier.
+    pub fn fx(&self) -> (f32, usize) {
+        match self.resolved {
+            0 => (1.0, 2600),
+            1 => (0.55, 1400),
+            _ => (0.28, 600),
         }
     }
 }
@@ -148,7 +215,7 @@ fn header_rects() -> Vec<(&'static str, f32, f32, f32)> {
     out.push(("BTN_PAUSE", y, 92.0, ROW_H));
     out.push(("BTN_STEP", y + 100.0, 92.0, ROW_H));
     y += ROW_H + 4.0;
-    out.push(("SPEED_ROW", y, 0.0, 0.0));
+    out.push(("SPEED_ROW", y, DEV_W - PAD * 2.0, ROW_H));
     y += ROW_H + 2.0;
     out.push(("TOG_SLOWMO", y, DEV_W - PAD * 2.0, ROW_H));
     y += ROW_H + 6.0;
@@ -158,6 +225,15 @@ fn header_rects() -> Vec<(&'static str, f32, f32, f32)> {
     out.push(("TOG_VISION", y, DEV_W - PAD * 2.0, ROW_H));
     y += ROW_H + 2.0;
     out.push(("TOG_OBS", y, DEV_W - PAD * 2.0, ROW_H));
+    y += ROW_H + 2.0;
+    out.push(("TOG_FPS", y, DEV_W - PAD * 2.0, ROW_H));
+    y += ROW_H + 6.0;
+    // PERF block
+    out.push(("SECTION_PERF", y, 0.0, 0.0));
+    y += ROW_H;
+    out.push(("QUALITY_ROW", y, DEV_W - PAD * 2.0, ROW_H));
+    y += ROW_H + 2.0;
+    out.push(("PERF_STATUS", y, 0.0, 0.0));
     y += ROW_H + 6.0;
     // SPAWN block
     out.push(("SECTION_SPAWN", y, 0.0, 0.0));
@@ -185,6 +261,22 @@ fn header_rects() -> Vec<(&'static str, f32, f32, f32)> {
     out.push(("EVOLVE_STATUS", y, 0.0, 0.0));
     y += ROW_H + 6.0;
     out.push(("BTN_EVORESET", y, 140.0, ROW_H));
+    y += ROW_H + 6.0;
+    // WARDEN (order-keeper) block
+    out.push(("SECTION_WARDEN", y, 0.0, 0.0));
+    y += ROW_H;
+    out.push(("TOG_WARDEN", y, DEV_W - PAD * 2.0, ROW_H));
+    y += ROW_H + 2.0;
+    out.push(("BTN_WRELOAD", y, 140.0, ROW_H));
+    out.push(("BTN_WEMBED", y + 148.0, 140.0, ROW_H));
+    y += ROW_H + 2.0;
+    out.push(("BTN_WPICK", y, DEV_W - PAD * 2.0, ROW_H));
+    y += ROW_H + 2.0;
+    out.push(("WHEAT_ROW", y, DEV_W - PAD * 2.0, ROW_H));
+    y += ROW_H + 4.0;
+    out.push(("WARDEN_STATUS", y, 0.0, 0.0));
+    y += ROW_H;
+    let _ = y;
     let _ = x0;
     out
 }
@@ -225,6 +317,7 @@ pub fn handle_click(app: &mut App, bx: f32, by: f32) -> bool {
             "TOG_SLOWMO" => app.dev.slowmo = !app.dev.slowmo,
             "TOG_VISION" => app.dev.show_all_vision = !app.dev.show_all_vision,
             "TOG_OBS" => app.dev.show_observations = !app.dev.show_observations,
+            "TOG_FPS" => app.dev.show_fps = !app.dev.show_fps,
             "BTN_SPAWN" => app.spawn_tank_at_cursor(),
             "BTN_REVIVE" => {
                 let hp = app.world.tuning.tank_hp;
@@ -264,6 +357,36 @@ pub fn handle_click(app: &mut App, bx: f32, by: f32) -> bool {
                 app.hidden = vec![[0.0; tanksim::nn::HIDDEN]; 8];
                 app.outputs = vec![[0.0; tanksim::nn::OUTPUTS]; 8];
             }
+            "TOG_WARDEN" => {
+                let on = app.world.tuning.warden_enabled;
+                if on {
+                    if let Some(wi) = app.world.warden_index() {
+                        app.world.tanks[wi].alive = false;
+                        app.world.tanks[wi].hp = 0.0;
+                        app.world.tanks[wi].respawn_timer = 1.0e9;
+                        app.world.tanks[wi].vel = tanksim::Vec2::ZERO;
+                    }
+                } else if app.warden.is_some() && app.world.warden_index().is_none() {
+                    app.world.spawn_warden();
+                }
+                app.world.tuning.warden_enabled = !on;
+            }
+            "BTN_WRELOAD" => {
+                app.warden_reload = true;
+            }
+            "BTN_WEMBED" => {
+                let factory = app.warden.as_ref().map(|w| w.factory.clone());
+                if let (Some(w), Some(factory)) = (app.warden.as_mut(), factory) {
+                    w.brain = factory;
+                    w.source = "EMBEDDED";
+                    w.origin = "compiled-in".to_string();
+                    w.decisions = 0;
+                    w.infer_us = 0.0;
+                }
+            }
+            "BTN_WPICK" => {
+                crate::warden_pick_file();
+            }
             "SLIDER" => {
                 // Which slider: count slider rows before y.
                 if let Some(idx) = slider_index_at(by) {
@@ -282,6 +405,38 @@ pub fn handle_click(app: &mut App, bx: f32, by: f32) -> bool {
                 if bx >= x && bx <= x + w {
                     app.speed = v;
                     app.paused = false;
+                }
+                x += w + 6.0;
+            }
+        }
+        // FX quality tier: a row of four small buttons.
+        if label == "QUALITY_ROW" {
+            let (x0, _) = origin();
+            let mut x = x0 + PAD;
+            for q in [Quality::Auto, Quality::High, Quality::Balanced, Quality::Lite] {
+                let w = 64.0;
+                if bx >= x && bx <= x + w {
+                    app.dev.quality = q;
+                    if q != Quality::Auto {
+                        app.dev.resolved = match q {
+                            Quality::High => 0,
+                            Quality::Balanced => 1,
+                            Quality::Lite => 2,
+                            Quality::Auto => app.dev.resolved,
+                        };
+                    }
+                }
+                x += w + 6.0;
+            }
+        }
+        // Warden enforcement heat: a row of three small buttons.
+        if label == "WHEAT_ROW" {
+            let (x0, _) = origin();
+            let mut x = x0 + PAD + 100.0;
+            for v in [0.5f32, 1.0, 1.5] {
+                let w = 56.0;
+                if bx >= x && bx <= x + w {
+                    app.world.tuning.warden_aggression = v;
                 }
                 x += w + 6.0;
             }
@@ -432,6 +587,45 @@ pub fn draw(app: &mut App, p: &Painter) {
             "TOG_OBS" => {
                 toggle_box(p, app, x0 + PAD, y, app.dev.show_observations, "focus observation vector");
             }
+            "TOG_FPS" => {
+                toggle_box(p, app, x0 + PAD, y, app.dev.show_fps, "fps + load meter");
+            }
+            "SECTION_PERF" => {
+                p.text(&app.fonts.mono, "PERFORMANCE", x0 + PAD, y + 3.0, 9.0, col(C_CYAN, 0.85));
+                p.line(x0 + PAD + 88.0, y + 11.0, x0 + DEV_W - PAD, y + 11.0, 0.8, col(C_BORDER, 0.8));
+            }
+            "QUALITY_ROW" => {
+                let mut x = x0 + PAD;
+                for q in [Quality::Auto, Quality::High, Quality::Balanced, Quality::Lite] {
+                    let active = app.dev.quality == q;
+                    button(p, app, x, y, 64.0, ROW_H, q.label(), active);
+                    x += 70.0;
+                }
+            }
+            "PERF_STATUS" => {
+                let fps = app.fps;
+                let tier = ["HIGH", "BALANCED", "LITE"][app.dev.resolved as usize % 3];
+                let parts = app.fx.particle_count();
+                p.text(
+                    &app.fonts.mono,
+                    &format!("{:.0} FPS  ·  FX {}  ·  PART {}/{}", fps, tier, parts, app.fx.cap),
+                    x0 + PAD,
+                    y + 3.0,
+                    9.0,
+                    col(C_TEXT, 0.8),
+                );
+                let f = (fps / 60.0).clamp(0.0, 1.0);
+                let bw = DEV_W - PAD * 2.0;
+                p.rect(x0 + PAD, y + 12.0, bw, 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
+                let (rc, gc, bc) = if f > 0.9 {
+                    (0.42f32, 1.0f32, 0.66f32)
+                } else if f > 0.6 {
+                    (1.0, 0.81, 0.26)
+                } else {
+                    (1.0, 0.36, 0.44)
+                };
+                p.rect(x0 + PAD, y + 12.0, bw * f, 4.0, Color::new(rc, gc, bc, 0.85));
+            }
             "SECTION_SPAWN" => {
                 p.text(&app.fonts.mono, "UNITS", x0 + PAD, y + 3.0, 9.0, col(C_CYAN, 0.85));
                 p.line(x0 + PAD + 54.0, y + 11.0, x0 + DEV_W - PAD, y + 11.0, 0.8, col(C_BORDER, 0.8));
@@ -499,6 +693,68 @@ pub fn draw(app: &mut App, p: &Painter) {
             }
             "BTN_EVORESET" => {
                 button(p, app, x0 + PAD, y, w, ROW_H, "RESET FACTORY", false);
+            }
+            "SECTION_WARDEN" => {
+                p.text(&app.fonts.mono, "WARDEN ORDER-KEEPER", x0 + PAD, y + 3.0, 9.0, col(C_CYAN, 0.85));
+                p.line(x0 + PAD + 156.0, y + 11.0, x0 + DEV_W - PAD, y + 11.0, 0.8, col(C_BORDER, 0.8));
+            }
+            "TOG_WARDEN" => {
+                toggle_box(p, app, x0 + PAD, y, app.world.tuning.warden_enabled, "warden fielded (AI model)");
+            }
+            "BTN_WRELOAD" => {
+                button(p, app, x0 + PAD, y, w, ROW_H, "RELOAD CLOUD", false);
+            }
+            "BTN_WEMBED" => {
+                button(p, app, x0 + PAD + 148.0, y, w, ROW_H, "USE EMBEDDED", false);
+            }
+            "BTN_WPICK" => {
+                button(p, app, x0 + PAD, y, DEV_W - PAD * 2.0, ROW_H, "PICK MODEL FILE (ANY BRAIN JSON)", false);
+            }
+            "WHEAT_ROW" => {
+                p.text(&app.fonts.mono, "enforcement heat", x0 + PAD, y + 4.0, 9.0, col(C_TEXT, 0.8));
+                let mut x = x0 + PAD + 100.0;
+                for v in [0.5f32, 1.0, 1.5] {
+                    let active = (app.world.tuning.warden_aggression - v).abs() < 1e-3;
+                    button(p, app, x, y, 56.0, ROW_H, &format!("{}x", v), active);
+                    x += 62.0;
+                }
+            }
+            "WARDEN_STATUS" => {
+                match app.warden.as_ref() {
+                    Some(w) => {
+                        let state = match app.world.warden_index() {
+                            Some(i) if app.world.tanks[i].alive => "FIELD ACTIVE",
+                            Some(_) => "REDEPLOYING",
+                            None => "BENCHED",
+                        };
+                        p.text(
+                            &app.fonts.mono,
+                            &format!("MODEL {} · {} · {:.0}µs/dec · {} dec", w.source, state, w.infer_us, w.decisions),
+                            x0 + PAD,
+                            y + 3.0,
+                            9.0,
+                            col(C_TEXT, 0.8),
+                        );
+                        p.text(
+                            &app.fonts.mono,
+                            &w.origin,
+                            x0 + PAD,
+                            y + 15.0,
+                            7.5,
+                            col(C_DIM, 0.85),
+                        );
+                    }
+                    None => {
+                        p.text(
+                            &app.fonts.mono,
+                            "MODEL MISSING · train --mode warden",
+                            x0 + PAD,
+                            y + 3.0,
+                            9.0,
+                            col(C_RED, 0.9),
+                        );
+                    }
+                }
             }
             _ => {}
         }

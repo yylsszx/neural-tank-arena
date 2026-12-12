@@ -7,6 +7,41 @@ use std::f32::consts::TAU;
 pub const DEFAULT_TARGET_KILLS: u32 = 12;
 pub const ROUND_LENGTH: f32 = 150.0;
 
+/// Find an open spot for the Warden near the arena centre (it deploys
+/// between the lines, not from a spawn point).
+fn warden_deploy(arena: &Arena) -> Vec2 {
+    let center = Vec2::new(WORLD_W * 0.5, WORLD_H * 0.5);
+    let mut best = center;
+    let mut best_score = f32::MIN;
+    let r = 13i32;
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let p = Vec2::new(
+                center.x + dx as f32 * 32.0,
+                center.y + dy as f32 * 32.0,
+            );
+            if p.x < 64.0 || p.y < 64.0 || p.x > WORLD_W - 64.0 || p.y > WORLD_H - 64.0 {
+                continue;
+            }
+            if arena.blocks_tank_at(p.x, p.y) {
+                continue;
+            }
+            // Prefer spots with some clearance from solid tiles.
+            let clear = !arena.blocks_tank_at(p.x + 48.0, p.y)
+                && !arena.blocks_tank_at(p.x - 48.0, p.y)
+                && !arena.blocks_tank_at(p.x, p.y + 48.0)
+                && !arena.blocks_tank_at(p.x, p.y - 48.0);
+            let score = if clear { 1.0 } else { 0.0 } - dx.abs() as f32 * 0.02
+                - dy.abs() as f32 * 0.02;
+            if score > best_score {
+                best_score = score;
+                best = p;
+            }
+        }
+    }
+    best
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoundEndReason {
     Kills,
@@ -67,6 +102,10 @@ pub enum Event {
     },
     /// A shell screamed over open water.
     Splash {
+        pos: Vec2,
+    },
+    /// The Warden (order-keeper) deployed between the lines.
+    WardenDeploy {
         pos: Vec2,
     },
     Respawn {
@@ -164,6 +203,7 @@ impl World {
                 spawn_index,
                 alive_time: 0.0,
                 color_index: i,
+                role: Role::Brawler,
                 skill_cd: [0.0; SKILL_COUNT],
                 skill_t: [0.0; SKILL_COUNT],
                 emp_t: 0.0,
@@ -201,6 +241,61 @@ impl World {
             map_kind: world.arena.kind.index(),
         });
         world
+    }
+
+    /// Field the autonomous Warden (order-keeper) as the next tank. It spawns
+    /// between the lines with a heavy hull, a rapid low-damage suppression
+    /// cannon and a long-freeze EMP. It never scores the round.
+    pub fn spawn_warden(&mut self) -> usize {
+        if self.tanks.iter().any(|t| t.is_warden()) {
+            return self.tanks.iter().position(|t| t.is_warden()).unwrap();
+        }
+        let id = self.tanks.len();
+        let pos = warden_deploy(&self.arena);
+        let facing = (Vec2::new(WORLD_W * 0.5, WORLD_H * 0.5) - pos).angle();
+        self.tanks.push(Tank {
+            id,
+            brain: None, // driven externally by its own cloud-delivered model
+            pos,
+            vel: Vec2::ZERO,
+            body_ang: facing,
+            turret_ang: facing,
+            hp: self.tuning.warden_hp,
+            alive: true,
+            respawn_timer: 0.0,
+            shield: self.tuning.spawn_shield + 1.0,
+            cooldown: 0.0,
+            kills: 0,
+            deaths: 0,
+            shots: 0,
+            hits: 0,
+            evades: 0,
+            dmg_dealt: 0.0,
+            dmg_taken: 0.0,
+            track_phase: self.rng.range(0.0, TAU),
+            fire_anim: 0.0,
+            control: Control::IDLE,
+            spawn_index: 0,
+            alive_time: 0.0,
+            color_index: id,
+            role: Role::Warden,
+            skill_cd: [0.0; SKILL_COUNT],
+            skill_t: [0.0; SKILL_COUNT],
+            emp_t: 0.0,
+            skill_uses: [0; SKILL_COUNT],
+            prev_control: Control::IDLE,
+            hit_dir: 0.0,
+            hit_t: 0.0,
+            mem_seen_ang: [0.0; 2],
+            mem_seen_age: [SEEN_MEM; 2],
+        });
+        self.events.push(Event::WardenDeploy { pos });
+        id
+    }
+
+    /// Index of the fielded Warden, if any.
+    pub fn warden_index(&self) -> Option<usize> {
+        self.tanks.iter().position(|t| t.is_warden())
     }
 
     pub fn take_events(&mut self) -> Vec<Event> {
@@ -291,6 +386,32 @@ impl World {
         false
     }
 
+    /// The current kill leader among *brawlers* (the Warden's "most wanted
+    /// target" when it enforces order), with its lead over the runner-up.
+    pub fn kill_leader(&self) -> Option<(usize, u32)> {
+        let mut best: Option<(usize, u32)> = None;
+        let mut second: u32 = 0;
+        for t in self.tanks.iter() {
+            if t.is_warden() {
+                continue;
+            }
+            match best {
+                Some((_bid, bk)) => {
+                    if t.kills > bk {
+                        second = second.max(bk);
+                        best = Some((t.id, t.kills));
+                    } else {
+                        second = second.max(t.kills);
+                    }
+                }
+                None => {
+                    best = Some((t.id, t.kills));
+                }
+            }
+        }
+        best.map(|(id, k)| (id, k.saturating_sub(second)))
+    }
+
     pub fn step(&mut self, dt: f32) {
         if let Some(_res) = self.round_over {
             self.round_cooldown -= dt;
@@ -376,7 +497,12 @@ impl World {
                 continue;
             }
             if t.skill_t[2] > 0.0 {
-                t.hp = (t.hp + self.tuning.repair_amount * dt / REPAIR_TIME).min(self.tuning.tank_hp);
+                let cap = if t.is_warden() {
+                    self.tuning.warden_hp
+                } else {
+                    self.tuning.tank_hp
+                };
+                t.hp = (t.hp + self.tuning.repair_amount * dt / REPAIR_TIME).min(cap);
             }
             let ctrl = t.control;
             for k in 0..SKILL_COUNT {
@@ -407,8 +533,22 @@ impl World {
         for &(tank_i, kind) in activated.iter() {
             if kind == 4 {
                 let (px, py) = (self.tanks[tank_i].pos.x, self.tanks[tank_i].pos.y);
-                let radius = self.tuning.emp_radius;
-                let freeze = self.tuning.emp_time;
+                let warden = self.tanks[tank_i].is_warden();
+                let heat = if warden {
+                    self.tuning.warden_aggression
+                } else {
+                    1.0
+                };
+                let radius = if warden {
+                    self.tuning.warden_emp_radius * heat.clamp(0.6, 1.6)
+                } else {
+                    self.tuning.emp_radius
+                };
+                let freeze = if warden {
+                    self.tuning.warden_emp_time
+                } else {
+                    self.tuning.emp_time
+                };
                 for j in 0..self.tanks.len() {
                     if j == tank_i || !self.tanks[j].alive {
                         continue;
@@ -456,10 +596,18 @@ impl World {
 
             let dir = Vec2::from_angle(t.body_ang);
             let fwd = t.vel.dot(dir);
-            let boost = if t.skill_t[0] > 0.0 { self.tuning.dash_boost } else { 1.0 };
-            // Terrain drag: grass and rubble slow the hull down.
+            // Terrain drag: grass and rubble slow the hull down. The Warden
+            // ploughs straight through (heavy tracks barely notice).
             let terrain = self.arena.speed_factor_at(t.pos.x, t.pos.y);
-            let max_speed = self.tuning.max_speed * boost * terrain;
+            let (base_speed, boost) = if t.is_warden() {
+                (
+                    self.tuning.warden_speed * self.tuning.warden_aggression.clamp(0.3, 1.5),
+                    1.25,
+                )
+            } else {
+                (self.tuning.max_speed, if t.skill_t[0] > 0.0 { self.tuning.dash_boost } else { 1.0 })
+            };
+            let max_speed = base_speed * boost * terrain.max(if t.is_warden() { 0.9 } else { 0.0 });
             let target_speed = throttle * max_speed;
             let rate = if throttle.abs() > 0.08 {
                 self.tuning.accel * (if terrain < 1.0 { 0.85 } else { 1.0 })
@@ -520,12 +668,23 @@ impl World {
             {
                 continue;
             }
-            t.cooldown = self.tuning.fire_cooldown;
+            // Role ballistics: brawler shells versus the Warden's rapid,
+            // cracking-fast suppression cannon (heat scales its cadence).
+            let (cd, shell_speed) = if t.is_warden() {
+                (
+                    self.tuning.warden_fire_cooldown
+                        / self.tuning.warden_aggression.clamp(0.5, 1.5),
+                    WARDEN_BULLET_SPEED,
+                )
+            } else {
+                (self.tuning.fire_cooldown, self.tuning.bullet_speed)
+            };
+            t.cooldown = cd;
             t.shots += 1;
             t.fire_anim = 0.14;
             self.bullets.push(Bullet {
                 pos: muzzle,
-                vel: dir * self.tuning.bullet_speed + t.vel * 0.12,
+                vel: dir * shell_speed + t.vel * 0.12,
                 owner: i,
                 life: self.tuning.bullet_life,
                 closest: [f32::MAX; 16],
@@ -544,12 +703,15 @@ impl World {
         if let Some(t) = self
             .tanks
             .iter()
-            .find(|t| t.alive && t.kills >= self.target_kills)
+            .find(|t| t.alive && !t.is_warden() && t.kills >= self.target_kills)
         {
             self.finish_round(Some(t.id), RoundEndReason::Kills);
         } else if self.round_time <= 0.0 {
             let mut best: Option<(usize, u32, u32, f32)> = None;
             for t in self.tanks.iter() {
+                if t.is_warden() {
+                    continue;
+                }
                 let cand = (t.id, t.kills, t.deaths, t.dmg_dealt);
                 let better = match best {
                     None => true,
@@ -585,13 +747,20 @@ impl World {
                     }
                     let n = d * (1.0 / dist);
                     let overlap = TANK_RADIUS * 2.0 - dist;
-                    a.pos -= n * (overlap * 0.5);
-                    b.pos += n * (overlap * 0.5);
+                    // Mass distribution: the Warden is a bulldozer, so when it
+                    // is involved it absorbs almost none of the correction.
+                    let (wa, wb) = match (a.is_warden(), b.is_warden()) {
+                        (true, false) => (0.15, 0.85),
+                        (false, true) => (0.85, 0.15),
+                        _ => (0.5, 0.5),
+                    };
+                    a.pos -= n * (overlap * wa);
+                    b.pos += n * (overlap * wb);
                     let rel = (b.vel - a.vel).dot(n);
                     if rel < 0.0 {
                         let impulse = -rel * 0.55;
-                        a.vel -= n * impulse;
-                        b.vel += n * impulse;
+                        a.vel -= n * impulse * wb;
+                        b.vel += n * impulse * wa;
                     }
                 }
             }
@@ -687,11 +856,25 @@ impl World {
                     if spawn_shielded {
                         self.events.push(Event::Shield { pos });
                     } else {
-                        // Active energy shield soaks a tuned fraction of the damage.
+                        // Active energy shield soaks a tuned fraction of the
+                        // damage; the Warden's armour soaks the rest of it.
                         let raw = if self.tanks[ti].skill_t[1] > 0.0 {
                             self.tuning.bullet_damage * self.tuning.shield_damp
                         } else {
                             self.tuning.bullet_damage
+                        };
+                        let raw = if self.tanks[ti].is_warden() {
+                            raw * self.tuning.warden_armor
+                        } else {
+                            raw
+                        };
+                        // Warden shells suppress rather than execute: their
+                        // damage is the warden shell value, not the brawler's.
+                        let raw = if self.tanks[owner].is_warden() {
+                            self.tuning.warden_shell_damage
+                                * (0.85 + 0.3 * self.tuning.warden_aggression.clamp(0.5, 1.5))
+                        } else {
+                            raw
                         };
                         let dmg = raw.min(self.tanks[ti].hp);
                         self.tanks[ti].hp -= dmg;
@@ -703,11 +886,21 @@ impl World {
                         self.tanks[owner].dmg_dealt += dmg;
                         self.events.push(Event::Hit { tank: ti, pos, dmg });
                         if self.tanks[ti].hp <= 0.0 {
+                            let victim_warden = self.tanks[ti].is_warden();
+                            let owner_warden = self.tanks[owner].is_warden();
                             self.tanks[ti].alive = false;
                             self.tanks[ti].deaths += 1;
-                            self.tanks[ti].respawn_timer = self.tuning.respawn_delay;
+                            self.tanks[ti].respawn_timer = if victim_warden {
+                                self.tuning.warden_respawn
+                            } else {
+                                self.tuning.respawn_delay
+                            };
                             self.tanks[ti].vel = Vec2::ZERO;
-                            self.tanks[owner].kills += 1;
+                            // Scoring stays brawler-only: Warden takedowns and
+                            // Warden suppressions never count toward the round.
+                            if !victim_warden && !owner_warden {
+                                self.tanks[owner].kills += 1;
+                            }
                             self.events.push(Event::Kill {
                                 killer: owner,
                                 victim: ti,
@@ -762,12 +955,22 @@ impl World {
     }
 
     fn spawn_tank(&mut self, idx: usize, pos: Vec2) {
+        let cap = if self.tanks[idx].is_warden() {
+            self.tuning.warden_hp
+        } else {
+            self.tuning.tank_hp
+        };
+        let shield = if self.tanks[idx].is_warden() {
+            self.tuning.spawn_shield + 1.0
+        } else {
+            self.tuning.spawn_shield
+        };
         let t = &mut self.tanks[idx];
         t.pos = pos;
         t.vel = Vec2::ZERO;
-        t.hp = self.tuning.tank_hp;
+        t.hp = cap;
         t.alive = true;
-        t.shield = self.tuning.spawn_shield;
+        t.shield = shield;
         t.cooldown = 0.0;
         t.respawn_timer = 0.0;
         t.control = Control::IDLE;
@@ -824,6 +1027,15 @@ impl World {
         self.round_time = self.round_duration;
         self.round_over = None;
         self.round_cooldown = 0.0;
+        // A disabled Warden stays benched across rounds (dev console toggle).
+        if !self.tuning.warden_enabled {
+            if let Some(wi) = self.warden_index() {
+                self.tanks[wi].alive = false;
+                self.tanks[wi].hp = 0.0;
+                self.tanks[wi].respawn_timer = 1.0e9;
+                self.tanks[wi].control = Control::IDLE;
+            }
+        }
         self.events.push(Event::RoundStart {
             round: self.round,
             map_seed: self.map_seed,

@@ -1,0 +1,491 @@
+{
+  "algorithm": "warden order-keeper PPO (single policy vs frozen brawler league)",
+  "best_iteration": 330,
+  "best_score": 28.28658676147461,
+  "hidden": 144,
+  "history": [
+    {
+      "damage": 212.40003967285156,
+      "deaths": 0.0,
+      "iteration": 10,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 12.828453063964844
+    },
+    {
+      "damage": 311.3499755859375,
+      "deaths": 0.0,
+      "iteration": 20,
+      "leader_kills": 0.0,
+      "other_kills": 2.5,
+      "score": 11.434521675109863
+    },
+    {
+      "damage": 294.14996337890625,
+      "deaths": 0.0,
+      "iteration": 30,
+      "leader_kills": 0.0,
+      "other_kills": 2.0,
+      "score": 12.228975296020508
+    },
+    {
+      "damage": 272.9500427246094,
+      "deaths": 0.0,
+      "iteration": 40,
+      "leader_kills": 0.5,
+      "other_kills": 0.5,
+      "score": 20.043899536132812
+    },
+    {
+      "damage": 193.17503356933594,
+      "deaths": 0.0,
+      "iteration": 50,
+      "leader_kills": 0.0,
+      "other_kills": 1.5,
+      "score": 7.9760637283325195
+    },
+    {
+      "damage": 362.3998718261719,
+      "deaths": 0.0,
+      "iteration": 60,
+      "leader_kills": 0.0,
+      "other_kills": 3.0,
+      "score": 10.840278625488281
+    },
+    {
+      "damage": 308.25,
+      "deaths": 0.0,
+      "iteration": 70,
+      "leader_kills": 0.5,
+      "other_kills": 0.5,
+      "score": 21.50286865234375
+    },
+    {
+      "damage": 309.0625,
+      "deaths": 0.0,
+      "iteration": 80,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 18.548656463623047
+    },
+    {
+      "damage": 315.89990234375,
+      "deaths": 0.0,
+      "iteration": 90,
+      "leader_kills": 0.0,
+      "other_kills": 2.0,
+      "score": 13.540189743041992
+    },
+    {
+      "damage": 233.5750732421875,
+      "deaths": 0.0,
+      "iteration": 100,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 12.832130432128906
+    },
+    {
+      "damage": 247.77500915527344,
+      "deaths": 0.0,
+      "iteration": 110,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 15.341156959533691
+    },
+    {
+      "damage": 183.02505493164062,
+      "deaths": 0.0,
+      "iteration": 120,
+      "leader_kills": 0.0,
+      "other_kills": 0.5,
+      "score": 12.632285118103027
+    },
+    {
+      "damage": 196.10000610351562,
+      "deaths": 0.0,
+      "iteration": 130,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 13.886022567749023
+    },
+    {
+      "damage": 272.3249816894531,
+      "deaths": 0.0,
+      "iteration": 140,
+      "leader_kills": 0.0,
+      "other_kills": 2.0,
+      "score": 11.842164993286133
+    },
+    {
+      "damage": 257.07501220703125,
+      "deaths": 0.0,
+      "iteration": 150,
+      "leader_kills": 0.5,
+      "other_kills": 1.5,
+      "score": 15.139286994934082
+    },
+    {
+      "damage": 203.15005493164062,
+      "deaths": 0.0,
+      "iteration": 160,
+      "leader_kills": 0.0,
+      "other_kills": 0.5,
+      "score": 13.675617218017578
+    },
+    {
+      "damage": 274.5499267578125,
+      "deaths": 0.0,
+      "iteration": 170,
+      "leader_kills": 1.5,
+      "other_kills": 2.5,
+      "score": 17.457809448242188
+    },
+    {
+      "damage": 288.82501220703125,
+      "deaths": 0.0,
+      "iteration": 180,
+      "leader_kills": 0.5,
+      "other_kills": 1.5,
+      "score": 17.054195404052734
+    },
+    {
+      "damage": 358.7498779296875,
+      "deaths": 0.0,
+      "iteration": 190,
+      "leader_kills": 0.5,
+      "other_kills": 2.0,
+      "score": 18.25579071044922
+    },
+    {
+      "damage": 309.93743896484375,
+      "deaths": 0.0,
+      "iteration": 200,
+      "leader_kills": 0.5,
+      "other_kills": 3.0,
+      "score": 11.685294151306152
+    },
+    {
+      "damage": 128.42501831054688,
+      "deaths": 0.0,
+      "iteration": 210,
+      "leader_kills": 0.0,
+      "other_kills": 0.5,
+      "score": 9.486223220825195
+    },
+    {
+      "damage": 114.95003509521484,
+      "deaths": 0.0,
+      "iteration": 220,
+      "leader_kills": 0.5,
+      "other_kills": 0.0,
+      "score": 14.629488945007324
+    },
+    {
+      "damage": 218.7000732421875,
+      "deaths": 0.0,
+      "iteration": 230,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 13.566487312316895
+    },
+    {
+      "damage": 337.6748962402344,
+      "deaths": 0.0,
+      "iteration": 240,
+      "leader_kills": 0.0,
+      "other_kills": 1.5,
+      "score": 16.21639060974121
+    },
+    {
+      "damage": 321.34991455078125,
+      "deaths": 0.0,
+      "iteration": 250,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 17.143451690673828
+    },
+    {
+      "damage": 289.3500061035156,
+      "deaths": 0.0,
+      "iteration": 260,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 14.972917556762695
+    },
+    {
+      "damage": 296.14996337890625,
+      "deaths": 0.0,
+      "iteration": 270,
+      "leader_kills": 0.0,
+      "other_kills": 2.0,
+      "score": 11.76220703125
+    },
+    {
+      "damage": 231.5998992919922,
+      "deaths": 0.0,
+      "iteration": 280,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 13.261038780212402
+    },
+    {
+      "damage": 241.3749542236328,
+      "deaths": 0.0,
+      "iteration": 290,
+      "leader_kills": 1.0,
+      "other_kills": 0.5,
+      "score": 20.814781188964844
+    },
+    {
+      "damage": 279.875,
+      "deaths": 0.0,
+      "iteration": 300,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 19.584381103515625
+    },
+    {
+      "damage": 252.30001831054688,
+      "deaths": 0.0,
+      "iteration": 310,
+      "leader_kills": 0.0,
+      "other_kills": 2.5,
+      "score": 7.8337273597717285
+    },
+    {
+      "damage": 254.4000244140625,
+      "deaths": 0.0,
+      "iteration": 320,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 13.83526611328125
+    },
+    {
+      "damage": 395.81231689453125,
+      "deaths": 0.0,
+      "iteration": 330,
+      "leader_kills": 1.0,
+      "other_kills": 1.0,
+      "score": 28.28658676147461
+    },
+    {
+      "damage": 248.77499389648438,
+      "deaths": 0.0,
+      "iteration": 340,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 16.750415802001953
+    },
+    {
+      "damage": 295.5374755859375,
+      "deaths": 0.0,
+      "iteration": 350,
+      "leader_kills": 1.0,
+      "other_kills": 2.0,
+      "score": 17.651241302490234
+    },
+    {
+      "damage": 242.5499725341797,
+      "deaths": 0.0,
+      "iteration": 360,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 16.80029296875
+    },
+    {
+      "damage": 243.324951171875,
+      "deaths": 0.0,
+      "iteration": 370,
+      "leader_kills": 0.5,
+      "other_kills": 1.5,
+      "score": 14.766948699951172
+    },
+    {
+      "damage": 291.4999694824219,
+      "deaths": 0.0,
+      "iteration": 380,
+      "leader_kills": 0.5,
+      "other_kills": 2.0,
+      "score": 15.031621932983398
+    },
+    {
+      "damage": 273.5500183105469,
+      "deaths": 0.0,
+      "iteration": 390,
+      "leader_kills": 0.5,
+      "other_kills": 1.5,
+      "score": 17.087682723999023
+    },
+    {
+      "damage": 221.10003662109375,
+      "deaths": 0.0,
+      "iteration": 400,
+      "leader_kills": 0.0,
+      "other_kills": 2.0,
+      "score": 8.791123390197754
+    },
+    {
+      "damage": 278.0,
+      "deaths": 0.0,
+      "iteration": 410,
+      "leader_kills": 0.0,
+      "other_kills": 1.5,
+      "score": 12.85208511352539
+    },
+    {
+      "damage": 328.8749084472656,
+      "deaths": 0.0,
+      "iteration": 420,
+      "leader_kills": 0.0,
+      "other_kills": 2.5,
+      "score": 12.478959083557129
+    },
+    {
+      "damage": 252.9125213623047,
+      "deaths": 0.0,
+      "iteration": 430,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 14.185251235961914
+    },
+    {
+      "damage": 222.26251220703125,
+      "deaths": 0.0,
+      "iteration": 440,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 15.127107620239258
+    },
+    {
+      "damage": 323.39996337890625,
+      "deaths": 0.0,
+      "iteration": 450,
+      "leader_kills": 0.0,
+      "other_kills": 2.5,
+      "score": 11.564247131347656
+    },
+    {
+      "damage": 349.88739013671875,
+      "deaths": 0.0,
+      "iteration": 460,
+      "leader_kills": 0.0,
+      "other_kills": 2.5,
+      "score": 12.427148818969727
+    },
+    {
+      "damage": 325.09991455078125,
+      "deaths": 0.0,
+      "iteration": 470,
+      "leader_kills": 0.0,
+      "other_kills": 2.0,
+      "score": 13.369569778442383
+    },
+    {
+      "damage": 487.19964599609375,
+      "deaths": 0.0,
+      "iteration": 480,
+      "leader_kills": 0.5,
+      "other_kills": 2.0,
+      "score": 24.691802978515625
+    },
+    {
+      "damage": 242.5625457763672,
+      "deaths": 0.0,
+      "iteration": 490,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 13.249801635742188
+    },
+    {
+      "damage": 223.30001831054688,
+      "deaths": 0.0,
+      "iteration": 500,
+      "leader_kills": 0.0,
+      "other_kills": 1.5,
+      "score": 9.581356048583984
+    },
+    {
+      "damage": 217.07498168945312,
+      "deaths": 0.0,
+      "iteration": 510,
+      "leader_kills": 0.0,
+      "other_kills": 2.0,
+      "score": 9.492055892944336
+    },
+    {
+      "damage": 344.42486572265625,
+      "deaths": 0.0,
+      "iteration": 520,
+      "leader_kills": 2.0,
+      "other_kills": 2.5,
+      "score": 24.36635971069336
+    },
+    {
+      "damage": 205.32501220703125,
+      "deaths": 0.0,
+      "iteration": 530,
+      "leader_kills": 0.0,
+      "other_kills": 1.5,
+      "score": 9.21481704711914
+    },
+    {
+      "damage": 215.56251525878906,
+      "deaths": 0.0,
+      "iteration": 540,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 12.418011665344238
+    },
+    {
+      "damage": 264.375,
+      "deaths": 0.0,
+      "iteration": 550,
+      "leader_kills": 0.0,
+      "other_kills": 1.0,
+      "score": 15.015524864196777
+    },
+    {
+      "damage": 191.07504272460938,
+      "deaths": 0.0,
+      "iteration": 560,
+      "leader_kills": 0.0,
+      "other_kills": 0.5,
+      "score": 12.708833694458008
+    },
+    {
+      "damage": 177.550048828125,
+      "deaths": 0.0,
+      "iteration": 570,
+      "leader_kills": 0.0,
+      "other_kills": 1.5,
+      "score": 9.507363319396973
+    },
+    {
+      "damage": 283.71246337890625,
+      "deaths": 0.0,
+      "iteration": 580,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 19.465126037597656
+    },
+    {
+      "damage": 334.6749267578125,
+      "deaths": 0.0,
+      "iteration": 590,
+      "leader_kills": 0.0,
+      "other_kills": 2.0,
+      "score": 13.777822494506836
+    },
+    {
+      "damage": 294.17498779296875,
+      "deaths": 0.0,
+      "iteration": 600,
+      "leader_kills": 0.5,
+      "other_kills": 1.0,
+      "score": 18.73555564880371
+    }
+  ],
+  "iterations_done": 600,
+  "obs": 94,
+  "planned_iterations": 600
+}

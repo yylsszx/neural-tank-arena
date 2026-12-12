@@ -117,6 +117,9 @@ pub struct Config {
     pub seed: u64,
     pub pretrain: bool,
     pub init: Option<PathBuf>,
+    /// Warden mode: existing warden model to continue from (else the
+    /// transfer start from brawler brain 0 is used).
+    pub warden_init: Option<PathBuf>,
     pub weights_path: PathBuf,
     pub report_path: PathBuf,
 }
@@ -1453,5 +1456,459 @@ pub fn teacher_eval(seed: u64) {
             0.0
         },
         evades / games
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Warden (order-keeper) training.
+//
+// One policy network learns to POLICE a frozen brawler lineup: stay mobile,
+// shadow the current kill leader, suppress with rapid low-damage shells and
+// a long-freeze EMP, and keep the brawler kill-spread flat - without
+// harvesting the weak. The network shape is identical to the brawler brains
+// (94 -> 144 -> 9), so the exported model is hot-swappable in the browser
+// with any other Brain pack and runs in microseconds per decision.
+// ---------------------------------------------------------------------------
+
+/// Length of one training episode (seconds of simulated policing).
+const WARDEN_EPISODE_SECONDS: f32 = 36.0;
+
+#[derive(Default, Clone)]
+struct WardenEval {
+    leader_kills: f32,
+    other_kills: f32,
+    deaths: f32,
+    dmg: f32,
+    emp: f32,
+    alive_steps: f32,
+    games: f32,
+}
+
+pub fn train_warden(cfg: &Config) {
+    println!("=== NEURAL TANK ARENA :: WARDEN ORDER-KEEPER PPO ===");
+    // Frozen brawler lineup: the shipped league checkpoint.
+    let brawl_path = cfg
+        .init
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("assets/weights.json"));
+    let brawlers: Vec<Brain> = fs::read_to_string(&brawl_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<BrainPack>(&t).ok())
+        .map(|p| p.brains)
+        .unwrap_or_default();
+    assert!(
+        brawlers.len() >= 8 && brawlers[0].is_valid(),
+        "warden training needs 8 valid brawler brains in {} (pass --init assets/weights.json)",
+        brawl_path.display()
+    );
+    println!(
+        "frozen lineup: {} brawler brains from {}",
+        brawlers.len(),
+        brawl_path.display()
+    );
+    println!(
+        "obs {} | hidden {} | outputs {} | iters {} | steps/iter {}",
+        INPUTS,
+        HIDDEN,
+        OUTPUTS,
+        cfg.iters,
+        cfg.steps_per_iter
+    );
+
+    let mut rng = Rng::new(cfg.seed ^ 0xABD0_9ACE);
+    // Start point: an existing warden model when given (--winit), else a
+    // transfer start from a brawler brain (a brawler already knows how to
+    // drive, aim and dodge; PPO repurposes those skills for policing).
+    let mut policy = if let Some(path) = &cfg.warden_init {
+        let pack: BrainPack = fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .expect("--winit must be a valid warden BrainPack JSON");
+        assert!(
+            pack.brains[0].is_valid(),
+            "--winit model shape mismatch: {} -> {} -> {}",
+            pack.meta.inputs,
+            pack.meta.hidden,
+            pack.meta.outputs
+        );
+        println!("resumed warden model from {} (iter {})", path.display(), pack.meta.generations);
+        Policy::from_brain(pack.brains[0].clone())
+    } else {
+        Policy::from_brain(brawlers[0].clone())
+    };
+    policy.log_std = [-1.4; 3];
+    let mut critic = Critic::new(&mut rng);
+    let mut opt_p = PolicyOpt::new();
+    let mut opt_v = CriticOpt::new();
+
+    let mut best_score = f32::MIN;
+    let mut best_iter = 0u32;
+    let mut history = Vec::new();
+    let started = Instant::now();
+
+    for iter in 1..=cfg.iters {
+        let t0 = Instant::now();
+        if iter % 50 == 0 {
+            for s in policy.log_std.iter_mut() {
+                *s = (*s - 0.025).max(LOG_STD_MIN);
+            }
+        }
+        let mut batch: Vec<Step> = Vec::with_capacity(cfg.steps_per_iter);
+        let mut seed = mix64(cfg.seed ^ (iter as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        while batch.len() < cfg.steps_per_iter {
+            seed = mix64(seed ^ 0xD1B5_4A32_1F3B_5C7D);
+            collect_warden(&policy, &critic, &mut batch, &mut rng, &brawlers, seed);
+        }
+        let b = build_batch(&batch);
+        train_policy(&mut policy, &mut critic, &mut opt_p, &mut opt_v, &b, iter as u64);
+
+        if iter % cfg.eval_every == 0 || iter == cfg.iters {
+            let (score, st) = eval_warden(&policy, &brawlers, cfg.seed ^ 0x5EED ^ (iter as u64));
+            println!(
+                "iter {:>4}/{} | score {:>7.1} | leader-kills {:>4.1} other {:>4.1} | down {:>4.1} | dmg {:>6.0} | emp {:>4.1} | uptime {:>3.0}% | {:.1}s",
+                iter,
+                cfg.iters,
+                score,
+                st.leader_kills / st.games.max(1.0),
+                st.other_kills / st.games.max(1.0),
+                st.deaths / st.games.max(1.0),
+                st.dmg / st.games.max(1.0),
+                st.emp / st.games.max(1.0),
+                st.alive_steps / ((45.0 / TRAIN_DT) * st.games.max(1.0)) * 100.0,
+                t0.elapsed().as_secs_f32()
+            );
+            history.push(serde_json::json!({
+                "iteration": iter,
+                "score": score,
+                "leader_kills": st.leader_kills / st.games.max(1.0),
+                "other_kills": st.other_kills / st.games.max(1.0),
+                "deaths": st.deaths / st.games.max(1.0),
+                "damage": st.dmg / st.games.max(1.0),
+            }));
+            if score > best_score {
+                best_score = score;
+                best_iter = iter;
+                save_warden_pack(&policy.brain, score, iter, &cfg.weights_path);
+                println!("    new best warden -> {}", cfg.weights_path.display());
+            }
+            write_warden_report(
+                &cfg.report_path,
+                iter,
+                best_iter,
+                best_score,
+                &history,
+                cfg.iters,
+            );
+        }
+    }
+    println!(
+        "warden done in {:.1}s | best score {:.1} @ iter {} | model {}",
+        started.elapsed().as_secs_f32(),
+        best_score,
+        best_iter,
+        cfg.weights_path.display()
+    );
+}
+
+fn collect_warden(
+    policy: &Policy,
+    critic: &Critic,
+    batch: &mut Vec<Step>,
+    rng: &mut Rng,
+    brawlers: &[Brain],
+    seed: u64,
+) {
+    let mut world = World::new(seed, 8, 0, 9999);
+    world.round_duration = 1_000_000.0;
+    world.round_time = 1_000_000.0;
+    let wi = world.spawn_warden();
+    let mut obs = [0.0f32; INPUTS];
+    let mut oobs = [0.0f32; INPUTS];
+    let mut ohidden = [0.0f32; HIDDEN];
+    let mut oout = [0.0f32; OUTPUTS];
+    let mut vhidden = [0.0f32; VH];
+    let steps = (WARDEN_EPISODE_SECONDS / TRAIN_DT) as usize;
+
+    for _step in 0..steps {
+        let before = Snap {
+            kills: world.tanks[wi].kills,
+            deaths: world.tanks[wi].deaths,
+            dmg_dealt: world.tanks[wi].dmg_dealt,
+            dmg_taken: world.tanks[wi].dmg_taken,
+            shots: world.tanks[wi].shots,
+            hits: world.tanks[wi].hits,
+            hp: world.tanks[wi].hp,
+            skill_uses: world.tanks[wi].skill_uses,
+            alive: world.tanks[wi].alive,
+        };
+        let mut act = Action::default();
+        let mut value = 0.0f32;
+        if world.tanks[wi].alive {
+            world.observe_tank(wi, &mut obs);
+            act = policy.sample(&obs, rng);
+            value = critic.forward(&obs, &mut vhidden);
+            world.tanks[wi].control = Control {
+                throttle: act.cont[0],
+                steer: act.cont[1],
+                turret: act.cont[2],
+                fire: act.fire,
+                skills: act.skills,
+            };
+        } else {
+            world.tanks[wi].control = Control::IDLE;
+        }
+        // The frozen brawler lineup plays its own free-for-all.
+        for idx in 0..8 {
+            if !world.tanks[idx].alive {
+                world.tanks[idx].control = Control::IDLE;
+                continue;
+            }
+            let brain = &brawlers[idx % brawlers.len()];
+            world.observe_tank(idx, &mut oobs);
+            brain.forward(&oobs, &mut ohidden, &mut oout);
+            world.tanks[idx].control = Control::from_outputs(&oout);
+        }
+
+        world.step(TRAIN_DT);
+        if before.alive {
+            let after = &world.tanks[wi];
+            let died = after.deaths > before.deaths;
+            let dmg_dealt = after.dmg_dealt - before.dmg_dealt;
+            let hits = after.hits - before.hits;
+            // --- order-keeping reward ------------------------------------
+            // The Warden's job is POLICING: suppress (not farm) whoever is
+            // closest, shadow the kill leader, and keep the spread flat.
+            let mut reward = 0.0022; // baseline duty pay
+            let leader_now = world.kill_leader().map(|(l, _)| l);
+            // Suppression pays best when aimed at the most wanted.
+            let leader_focus = if let (Some(l), Some((_, eid))) = (leader_now, nearest_visible(&world, after)) {
+                l == eid
+            } else {
+                false
+            };
+            reward += if leader_focus {
+                0.075 * dmg_dealt
+            } else {
+                0.012 * dmg_dealt
+            };
+            reward += if leader_focus { 0.5 } else { 0.05 } * hits as f32;
+            reward -= 0.06 * (after.dmg_taken - before.dmg_taken); // stay credible
+            // Patrol: an order-keeper that stands still cannot police.
+            let speed = after.vel.len();
+            reward += if speed > 80.0 {
+                0.0015
+            } else if speed < 20.0 {
+                -0.0012
+            } else {
+                0.0
+            };
+            // Shadow the most wanted: proximity to the current kill leader.
+            if let Some((leader_id, lead)) = world.kill_leader() {
+                if lead >= 1 && world.tanks[leader_id].alive {
+                    let d = (world.tanks[leader_id].pos - after.pos).len();
+                    if d < 520.0 {
+                        reward += 0.0035 * (1.0 - d / 520.0);
+                    }
+                }
+            }
+            // Kill discipline: removing the snowballer is the job, harvesting
+            // the weak is punished hard.
+            {
+                let leader = world.kill_leader().map(|(l, _)| l).unwrap_or(usize::MAX);
+                for e in world.events.iter() {
+                    if let Event::Kill { killer, victim, .. } = e {
+                        if *killer == wi {
+                            if *victim == leader {
+                                reward += 2.0;
+                            } else {
+                                reward -= 3.0;
+                            }
+                        }
+                    }
+                }
+            }
+            // Skill shaping: EMP freezing many brawlers is the signature move.
+            for k in 0..5 {
+                if after.skill_uses[k] > before.skill_uses[k] {
+                    reward -= 0.02;
+                    if k == 4 {
+                        let n = world
+                            .tanks
+                            .iter()
+                            .filter(|t| t.id != wi && t.alive && t.emp_t > 0.0)
+                            .count();
+                        reward += 0.10 * n as f32;
+                    }
+                    if k == 2 {
+                        if before.hp < 300.0 {
+                            reward += 0.05;
+                        } else {
+                            reward -= 0.03;
+                        }
+                    }
+                    if k == 1 {
+                        let dmg_in = (after.dmg_taken - before.dmg_taken).max(0.0);
+                        reward += 0.03 * dmg_in;
+                    }
+                }
+            }
+            if died {
+                reward -= 5.0;
+            }
+            // Fairness terminal: flatter brawler kill spreads = better order.
+            if _step == steps - 1 {
+                let kills: Vec<f32> = world
+                    .tanks
+                    .iter()
+                    .filter(|t| !t.is_warden())
+                    .map(|t| t.kills as f32)
+                    .collect();
+                let mean = kills.iter().sum::<f32>() / kills.len().max(1) as f32;
+                let var = kills
+                    .iter()
+                    .map(|k| (k - mean) * (k - mean))
+                    .sum::<f32>()
+                    / kills.len().max(1) as f32;
+                reward -= 1.5 * var.sqrt() / (mean + 1.0);
+            }
+            batch.push(Step {
+                obs,
+                act,
+                value,
+                reward,
+                done: died || _step == steps - 1,
+            });
+        }
+        world.clear_events();
+    }
+}
+
+fn eval_warden(policy: &Policy, brawlers: &[Brain], seed: u64) -> (f32, WardenEval) {
+    let mut stats = WardenEval::default();
+    let mut obs = [0.0f32; INPUTS];
+    let mut oobs = [0.0f32; INPUTS];
+    let mut ohidden = [0.0f32; HIDDEN];
+    let mut oout = [0.0f32; OUTPUTS];
+    let seconds = 45.0f32;
+    let mut total_score = 0.0f32;
+
+    for m in 0..2u64 {
+        let ws = mix64(seed ^ m.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut world = World::new(ws, 8, 0, 9999);
+        world.round_duration = 1_000_000.0;
+        world.round_time = 1_000_000.0;
+        let wi = world.spawn_warden();
+        let mut leader_kills = 0.0f32;
+        let mut other_kills = 0.0f32;
+        let mut alive_steps = 0.0f32;
+        for _ in 0..(seconds / TRAIN_DT) as usize {
+            if world.tanks[wi].alive {
+                world.observe_tank(wi, &mut obs);
+                world.tanks[wi].control = policy.act_deterministic(&obs);
+                alive_steps += 1.0;
+            } else {
+                world.tanks[wi].control = Control::IDLE;
+            }
+            for idx in 0..8 {
+                if !world.tanks[idx].alive {
+                    world.tanks[idx].control = Control::IDLE;
+                    continue;
+                }
+                let brain = &brawlers[idx % brawlers.len()];
+                world.observe_tank(idx, &mut oobs);
+                brain.forward(&oobs, &mut ohidden, &mut oout);
+                world.tanks[idx].control = Control::from_outputs(&oout);
+            }
+            world.step(TRAIN_DT);
+            let leader = world.kill_leader().map(|(l, _)| l).unwrap_or(usize::MAX);
+            for e in world.events.iter() {
+                if let Event::Kill { killer, victim, .. } = e {
+                    if *killer == wi {
+                        if *victim == leader {
+                            leader_kills += 1.0;
+                        } else {
+                            other_kills += 1.0;
+                        }
+                    }
+                }
+            }
+            world.clear_events();
+        }
+        let t = &world.tanks[wi];
+        // Fairness: how flat is the brawler kill spread at the end.
+        let kills: Vec<f32> = world
+            .tanks
+            .iter()
+            .filter(|x| !x.is_warden())
+            .map(|x| x.kills as f32)
+            .collect();
+        let mean = kills.iter().sum::<f32>() / kills.len().max(1) as f32;
+        let var = kills
+            .iter()
+            .map(|k| (k - mean) * (k - mean))
+            .sum::<f32>()
+            / kills.len().max(1) as f32;
+        let spread = var.sqrt() / (mean + 0.5);
+        let score = 6.0 * leader_kills - 4.0 * other_kills - 5.0 * t.deaths as f32
+            + 0.05 * t.dmg_dealt
+            + 0.35 * t.skill_uses[4] as f32
+            + 8.0 * (alive_steps / (seconds / TRAIN_DT))
+            - 6.0 * spread;
+        total_score += score;
+        stats.leader_kills += leader_kills;
+        stats.other_kills += other_kills;
+        stats.deaths += t.deaths as f32;
+        stats.dmg += t.dmg_dealt;
+        stats.emp += t.skill_uses[4] as f32;
+        stats.alive_steps += alive_steps;
+        stats.games += 1.0;
+    }
+    (total_score / 2.0, stats)
+}
+
+fn save_warden_pack(brain: &Brain, score: f32, iterations: u32, path: &Path) {
+    let pack = BrainPack {
+        meta: BrainMeta {
+            version: 5,
+            generations: iterations,
+            population: 1,
+            params: tanksim::PARAMS,
+            inputs: INPUTS,
+            hidden: HIDDEN,
+            outputs: OUTPUTS,
+            note: format!(
+                "Warden order-keeper policy: small non-LLM model (94-144-9 MLP, ~13k params), {iterations} iterations of order-keeping PPO against the frozen brawler league. Cloud-downloadable and hot-swappable. Eval score {score:.1}."
+            ),
+        },
+        fitness: vec![score],
+        brains: vec![brain.clone()],
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(path, serde_json::to_string(&pack).unwrap()).expect("write warden model");
+}
+
+fn write_warden_report(
+    path: &Path,
+    iter: u32,
+    best_iter: u32,
+    best_score: f32,
+    history: &[serde_json::Value],
+    planned: u32,
+) {
+    let _ = fs::write(
+        path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "algorithm": "warden order-keeper PPO (single policy vs frozen brawler league)",
+            "iterations_done": iter,
+            "planned_iterations": planned,
+            "best_iteration": best_iter,
+            "best_score": best_score,
+            "obs": INPUTS,
+            "hidden": HIDDEN,
+            "history": history,
+        }))
+        .unwrap(),
     );
 }

@@ -52,6 +52,12 @@ pub struct Fx {
     pub floaters: Vec<Floater>,
     pub shake: f32,
     pub flash: f32,
+    /// Live particle budget: emitters early-out when it is reached
+    /// (developer quality control on weak / touch devices).
+    pub cap: usize,
+    /// Emission density (0.25 .. 1): scales how many particles each burst
+    /// spawns. 1.0 = full spectacle, lower keeps weak devices smooth.
+    pub density: f32,
     rng: Rng,
 }
 
@@ -67,6 +73,8 @@ impl Fx {
             floaters: Vec::with_capacity(32),
             shake: 0.0,
             flash: 0.0,
+            cap: MAX_PARTICLES,
+            density: 1.0,
             rng: Rng::new(0xA11CE),
         }
     }
@@ -108,6 +116,22 @@ impl Fx {
         self.shake = (self.shake + v).min(26.0);
     }
 
+    /// Live particle count (for the dev perf readout).
+    pub fn particle_count(&self) -> usize {
+        self.particles.len()
+    }
+
+    #[inline]
+    fn full(&self) -> bool {
+        self.particles.len() >= self.cap
+    }
+
+    /// Scale an emit count by the active density (quality control).
+    #[inline]
+    fn scaled(&self, n: usize) -> usize {
+        (n as f32 * self.density).ceil() as usize
+    }
+
     fn spark_rng(
         &mut self,
         pos: Vec2,
@@ -122,6 +146,9 @@ impl Fx {
     }
 
     fn spark_at(&mut self, pos: Vec2, dir: Vec2, color: Color, speed: f32, life: f32) {
+        if self.full() {
+            return;
+        }
         let jitter = self.rng.range(-0.9, 0.9);
         let vel = dir.rotate(jitter) * speed;
         self.particles.push(Particle {
@@ -140,51 +167,55 @@ impl Fx {
 
     pub fn muzzle(&mut self, pos: Vec2, angle: f32, color: Color) {
         let dir = Vec2::from_angle(angle);
-        for _ in 0..4 {
+        for _ in 0..self.scaled(4) {
             self.spark_rng(pos, dir, col(0xFFE6A3, 0.95), 180.0, 340.0, 0.12);
         }
-        self.particles.push(Particle {
-            pos,
-            vel: dir * 40.0,
-            life: 0.06,
-            max_life: 0.06,
-            size: 7.0,
-            color: Color::new(1.0, 0.88, 0.55, 0.8),
-            kind: Kind::Flash,
-            drag: 0.0,
-            rot: 0.0,
-            spin: 0.0,
-        });
+        if !self.full() {
+            self.particles.push(Particle {
+                pos,
+                vel: dir * 40.0,
+                life: 0.06,
+                max_life: 0.06,
+                size: 7.0,
+                color: Color::new(1.0, 0.88, 0.55, 0.8),
+                kind: Kind::Flash,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
         let _ = color;
     }
 
     pub fn hit(&mut self, pos: Vec2, color: Color) {
-        for _ in 0..10 {
+        for _ in 0..self.scaled(10) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.spark_rng(pos, Vec2::from_angle(a), color, 80.0, 260.0, 0.22);
         }
-        self.particles.push(Particle {
-            pos,
-            vel: Vec2::ZERO,
-            life: 0.1,
-            max_life: 0.1,
-            size: 14.0,
-            color: Color::new(1.0, 1.0, 1.0, 0.5),
-            kind: Kind::Flash,
-            drag: 0.0,
-            rot: 0.0,
-            spin: 0.0,
-        });
+        if !self.full() {
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::ZERO,
+                life: 0.1,
+                max_life: 0.1,
+                size: 14.0,
+                color: Color::new(1.0, 1.0, 1.0, 0.5),
+                kind: Kind::Flash,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
     }
 
     pub fn explosion(&mut self, pos: Vec2, color: Color) {
-        for _ in 0..26 {
+        for _ in 0..self.scaled(26) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             let sp = self.rng.range(90.0, 430.0);
             let life = self.rng.range(0.25, 0.6);
             self.spark_at(pos, Vec2::from_angle(a), color, sp, life);
         }
-        for _ in 0..9 {
+        for _ in 0..self.scaled(9) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.particles.push(Particle {
                 pos: pos + Vec2::from_angle(a) * self.rng.range(0.0, 14.0),
@@ -199,37 +230,42 @@ impl Fx {
                 spin: 0.0,
             });
         }
-        self.particles.push(Particle {
-            pos,
-            vel: Vec2::ZERO,
-            life: 0.22,
-            max_life: 0.22,
-            size: 7.0,
-            color: Color::new(0.55, 0.85, 1.0, 0.16),
-            kind: Kind::Ring,
-            drag: 0.0,
-            rot: 0.0,
-            spin: 0.0,
-        });
-        self.particles.push(Particle {
-            pos,
-            vel: Vec2::ZERO,
-            life: 0.12,
-            max_life: 0.12,
-            size: 44.0,
-            color: Color::new(1.0, 0.72, 0.35, 0.65),
-            kind: Kind::Flash,
-            drag: 0.0,
-            rot: 0.0,
-            spin: 0.0,
-        });
+        if !self.full() {
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::ZERO,
+                life: 0.22,
+                max_life: 0.22,
+                size: 7.0,
+                color: Color::new(0.55, 0.85, 1.0, 0.16),
+                kind: Kind::Ring,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::ZERO,
+                life: 0.12,
+                max_life: 0.12,
+                size: 44.0,
+                color: Color::new(1.0, 0.72, 0.35, 0.65),
+                kind: Kind::Flash,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
         self.add_shake(13.0);
         self.flash = (self.flash + 0.35).min(0.7);
     }
 
     pub fn brick(&mut self, pos: Vec2, broken: bool) {
-        let n = if broken { 8 } else { 3 };
+        let n = self.scaled(if broken { 8 } else { 3 });
         for _ in 0..n {
+            if self.full() {
+                break;
+            }
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.particles.push(Particle {
                 pos,
@@ -244,8 +280,8 @@ impl Fx {
                 spin: self.rng.range(-9.0, 9.0),
             });
         }
-        if broken {
-            for _ in 0..4 {
+        if broken && !self.full() {
+            for _ in 0..self.scaled(4) {
                 self.particles.push(Particle {
                     pos: pos + Vec2::new(self.rng.range(-10.0, 10.0), self.rng.range(-10.0, 10.0)),
                     vel: Vec2::new(self.rng.range(-20.0, 20.0), self.rng.range(-40.0, -8.0)),
@@ -265,7 +301,7 @@ impl Fx {
 
     /// Shell splashed down into open water.
     pub fn splash(&mut self, pos: Vec2) {
-        for _ in 0..6 {
+        for _ in 0..self.scaled(6) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.particles.push(Particle {
                 pos,
@@ -280,24 +316,29 @@ impl Fx {
                 spin: 0.0,
             });
         }
-        self.particles.push(Particle {
-            pos,
-            vel: Vec2::ZERO,
-            life: 0.35,
-            max_life: 0.35,
-            size: 12.0,
-            color: Color::new(0.4, 0.7, 1.0, 0.25),
-            kind: Kind::Ring,
-            drag: 0.0,
-            rot: 0.0,
-            spin: 0.0,
-        });
+        if !self.full() {
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::ZERO,
+                life: 0.35,
+                max_life: 0.35,
+                size: 12.0,
+                color: Color::new(0.4, 0.7, 1.0, 0.25),
+                kind: Kind::Ring,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
     }
 
     /// Shell absorbed by rubble / rubble collapsed to open ground.
     pub fn rubble(&mut self, pos: Vec2, broken: bool) {
-        let n = if broken { 10 } else { 3 };
+        let n = self.scaled(if broken { 10 } else { 3 });
         for _ in 0..n {
+            if self.full() {
+                break;
+            }
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.particles.push(Particle {
                 pos,
@@ -312,7 +353,7 @@ impl Fx {
                 spin: self.rng.range(-9.0, 9.0),
             });
         }
-        if broken {
+        if broken && !self.full() {
             self.particles.push(Particle {
                 pos,
                 vel: Vec2::ZERO,
@@ -330,7 +371,7 @@ impl Fx {
     }
 
     pub fn spark(&mut self, pos: Vec2) {
-        for _ in 0..3 {
+        for _ in 0..self.scaled(3) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.spark_rng(
                 pos,
@@ -344,38 +385,42 @@ impl Fx {
     }
 
     pub fn shield(&mut self, pos: Vec2) {
-        self.particles.push(Particle {
-            pos,
-            vel: Vec2::ZERO,
-            life: 0.25,
-            max_life: 0.25,
-            size: 4.0,
-            color: col(C_CYAN, 0.55),
-            kind: Kind::Ring,
-            drag: 0.0,
-            rot: 0.0,
-            spin: 0.0,
-        });
-        for _ in 0..6 {
+        if !self.full() {
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::ZERO,
+                life: 0.25,
+                max_life: 0.25,
+                size: 4.0,
+                color: col(C_CYAN, 0.55),
+                kind: Kind::Ring,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
+        for _ in 0..self.scaled(6) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.spark_rng(pos, Vec2::from_angle(a), col(C_CYAN, 0.9), 30.0, 120.0, 0.2);
         }
     }
 
     pub fn respawn(&mut self, pos: Vec2, color: Color) {
-        self.particles.push(Particle {
-            pos,
-            vel: Vec2::ZERO,
-            life: 0.45,
-            max_life: 0.45,
-            size: 2.0,
-            color: fade(color, 0.7),
-            kind: Kind::Ring,
-            drag: 0.0,
-            rot: 0.0,
-            spin: 0.0,
-        });
-        for _ in 0..14 {
+        if !self.full() {
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::ZERO,
+                life: 0.45,
+                max_life: 0.45,
+                size: 2.0,
+                color: fade(color, 0.7),
+                kind: Kind::Ring,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
+        for _ in 0..self.scaled(14) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.spark_rng(pos, Vec2::from_angle(a), color, 20.0, 90.0, 0.5);
         }
@@ -395,19 +440,21 @@ impl Fx {
 
     /// Big expanding ring for skill activations (EMP burst, shield up).
     pub fn skill_ring(&mut self, pos: Vec2, color: Color, sparks: usize) {
-        self.particles.push(Particle {
-            pos,
-            vel: Vec2::ZERO,
-            life: 0.55,
-            max_life: 0.55,
-            size: 7.0,
-            color: fade(color, 0.65),
-            kind: Kind::Ring,
-            drag: 0.0,
-            rot: 0.0,
-            spin: 0.0,
-        });
-        for _ in 0..sparks {
+        if !self.full() {
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::ZERO,
+                life: 0.55,
+                max_life: 0.55,
+                size: 7.0,
+                color: fade(color, 0.65),
+                kind: Kind::Ring,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
+        for _ in 0..self.scaled(sparks) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             self.spark_rng(pos, Vec2::from_angle(a), color, 60.0, 260.0, 0.3);
         }
@@ -415,7 +462,10 @@ impl Fx {
 
     /// Smoke screen pop: a dense puff cluster where the cloud forms.
     pub fn smoke_pop(&mut self, pos: Vec2) {
-        for _ in 0..18 {
+        if self.full() {
+            return;
+        }
+        for _ in 0..self.scaled(18) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             let r = self.rng.range(6.0, 40.0);
             let at = pos + Vec2::from_angle(a) * r;
@@ -436,7 +486,7 @@ impl Fx {
 
     /// Rising green cross sparks while field repair is channelling.
     pub fn repair_tick(&mut self, pos: Vec2) {
-        for _ in 0..4 {
+        for _ in 0..self.scaled(4) {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             let r = self.rng.range(0.0, 14.0);
             let at = pos + Vec2::from_angle(a) * r;
@@ -454,7 +504,7 @@ impl Fx {
     /// Dash burst: speed streaks behind the hull.
     pub fn dash_streak(&mut self, pos: Vec2, ang: f32, color: Color) {
         let back = Vec2::from_angle(ang + std::f32::consts::PI);
-        for k in 0..3 {
+        for k in 0..self.scaled(3) {
             let off = (k as f32 - 1.0) * 7.0;
             let perp = Vec2::from_angle(ang + std::f32::consts::PI * 0.5) * off;
             self.spark_rng(

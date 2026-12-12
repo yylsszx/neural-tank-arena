@@ -408,19 +408,36 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
     // bullets
     for b in app.world.bullets.iter() {
         let (x, y) = v.pt(b.pos);
-        let tail = b.pos - b.vel * 0.026;
+        let owner_warden = b.owner < app.world.tanks.len()
+            && app.world.tanks[b.owner].is_warden();
+        let c = if owner_warden {
+            warden_col(1.0)
+        } else {
+            tank_color(b.owner)
+        };
+        // Warden shells are cracking-fast: draw them as long cool streaks.
+        let tail_scale = if owner_warden { 2.4 } else { 1.0 };
+        let tail = b.pos - b.vel * 0.026 * tail_scale;
         let (tx, ty) = v.pt(tail);
-        let c = tank_color(b.owner);
         p.line(tx, ty, x, y, 3.2 * v.scale, Color::new(c.r, c.g, c.b, 0.18));
         p.line(
             tx,
             ty,
             x,
             y,
-            1.25 * v.scale,
-            Color::new(1.0, 0.93, 0.7, 0.95),
+            if owner_warden { 1.8 } else { 1.25 } * v.scale,
+            if owner_warden {
+                Color::new(0.75, 0.9, 1.0, 0.95)
+            } else {
+                Color::new(1.0, 0.93, 0.7, 0.95)
+            },
         );
-        p.circle(x, y, 2.1 * v.scale, Color::new(1.0, 1.0, 0.85, 0.95));
+        p.circle(
+            x,
+            y,
+            if owner_warden { 2.6 } else { 2.1 } * v.scale,
+            Color::new(1.0, 1.0, 0.9, 0.95),
+        );
     }
 
     // tanks
@@ -612,6 +629,12 @@ fn draw_minimap(app: &App, p: &Painter, v: &View) {
     // units
     for t in app.world.tanks.iter() {
         if !t.alive {
+            continue;
+        }
+        if t.is_warden() {
+            let (x, y) = (x + t.pos.x * s, y + t.pos.y * s);
+            p.circle(x, y, 3.4, warden_col(1.0));
+            p.circle_lines(x, y, 5.4, 1.0, col(C_CYAN, 0.8));
             continue;
         }
         let c = tank_color(t.id);
@@ -843,15 +866,22 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
     if !t.alive {
         return;
     }
-    let c = tank_color(id);
+    let warden = t.is_warden();
+    // The Warden is a heavy chassis: 34% bigger than a brawler hull.
+    let sc = if warden { 1.34 } else { 1.0 };
+    let c = if warden {
+        warden_col(1.0)
+    } else {
+        tank_color(id)
+    };
     let s = v.scale;
     let (cx, cy) = v.pt(t.pos);
 
     p.ellipse(
         cx + 4.0 * s,
         cy + 6.0 * s,
-        21.0 * s,
-        15.0 * s,
+        21.0 * sc * s,
+        15.0 * sc * s,
         t.body_ang,
         Color::new(0.0, 0.0, 0.0, 0.38),
     );
@@ -873,12 +903,12 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
 
     let perp = Vec2::from_angle(t.body_ang + PI * 0.5);
     for side in [-1.0f32, 1.0] {
-        let tp = t.pos + perp * (side * 10.5);
+        let tp = t.pos + perp * (side * 10.5 * sc);
         let (tx, ty) = v.pt(tp);
-        p.quad(tx, ty, 34.0 * s, 8.0 * s, t.body_ang, col(0x080C12, 1.0));
-        p.quad(tx, ty, 30.0 * s, 5.0 * s, t.body_ang, col(0x121B27, 1.0));
+        p.quad(tx, ty, 34.0 * sc * s, 8.0 * sc * s, t.body_ang, col(0x080C12, 1.0));
+        p.quad(tx, ty, 30.0 * sc * s, 5.0 * sc * s, t.body_ang, col(0x121B27, 1.0));
         for k in 0..4 {
-            let off = ((k as f32 * 9.0 + t.track_phase * 1.6) % 34.0) - 17.0;
+            let off = ((k as f32 * 9.0 + t.track_phase * 1.6) % (34.0 * sc)) - 17.0 * sc;
             let q = tp + Vec2::from_angle(t.body_ang) * off;
             let a = q + perp * 3.4;
             let b = q - perp * 3.4;
@@ -889,21 +919,21 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
     }
 
     // hull
-    p.quad(cx, cy, 29.0 * s, 20.0 * s, t.body_ang, col(0x151F2D, 1.0));
-    p.quad(cx, cy, 24.0 * s, 15.0 * s, t.body_ang, col(0x202E40, 1.0));
+    p.quad(cx, cy, 29.0 * sc * s, 20.0 * sc * s, t.body_ang, col(0x151F2D, 1.0));
+    p.quad(cx, cy, 24.0 * sc * s, 15.0 * sc * s, t.body_ang, col(0x202E40, 1.0));
     // accent nose
     let dir = Vec2::from_angle(t.body_ang);
-    let (nx, ny) = v.pt(t.pos + dir * 10.0);
+    let (nx, ny) = v.pt(t.pos + dir * 10.0 * sc);
     p.quad(
         nx,
         ny,
-        4.5 * s,
-        13.0 * s,
+        4.5 * sc * s,
+        13.0 * sc * s,
         t.body_ang,
         Color::new(c.r * 0.72, c.g * 0.72, c.b * 0.72, 1.0),
     );
     // rear lights
-    let (rx, ry) = v.pt(t.pos - dir * 11.0);
+    let (rx, ry) = v.pt(t.pos - dir * 11.0 * sc);
     p.circle(
         rx - perp.x * 5.0 * s,
         ry - perp.y * 5.0 * s,
@@ -917,47 +947,83 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         Color::new(c.r, c.g, c.b, 0.8),
     );
 
-    // turret + barrel
+    // turret + barrel (the Warden mounts a twin suppression cannon)
     let tdir = Vec2::from_angle(t.turret_ang);
     let recoil = (t.fire_anim / 0.14).clamp(0.0, 1.0) * 5.0;
-    let base = t.pos + tdir * (8.0 - recoil);
-    let (bx, by) = v.pt(base + tdir * 10.0);
-    p.quad(bx, by, 21.0 * s, 5.2 * s, t.turret_ang, col(0x0B121B, 1.0));
-    let (b2x, b2y) = v.pt(base + tdir * 10.0 - Vec2::new(0.0, 1.6) * s);
+    let base = t.pos + tdir * (8.0 * sc - recoil);
+    let (bx, by) = v.pt(base + tdir * 10.0 * sc);
+    p.quad(bx, by, 21.0 * sc * s, 5.2 * sc * s, t.turret_ang, col(0x0B121B, 1.0));
+    let (b2x, b2y) = v.pt(base + tdir * 10.0 * sc - Vec2::new(0.0, 1.6) * s);
     p.quad(
         b2x,
         b2y,
-        20.0 * s,
-        1.2 * s,
+        20.0 * sc * s,
+        1.2 * sc * s,
         t.turret_ang,
         Color::new(c.r, c.g, c.b, 0.5),
     );
-    let (mx, my) = v.pt(base + tdir * 21.0);
-    p.quad(mx, my, 5.0 * s, 8.0 * s, t.turret_ang, col(0x1A2737, 1.0));
+    let (mx, my) = v.pt(base + tdir * 21.0 * sc);
+    p.quad(mx, my, 5.0 * sc * s, 8.0 * sc * s, t.turret_ang, col(0x1A2737, 1.0));
+    if warden {
+        // twin barrels: two thin tubes either side of the mantlet
+        for side in [-2.8f32, 2.8] {
+            let off = Vec2::from_angle(t.turret_ang + PI * 0.5) * side * s;
+            let (t1x, t1y) = v.pt(base + tdir * 9.0 * sc + off);
+            p.quad(
+                t1x,
+                t1y,
+                19.0 * sc * s,
+                2.0 * s,
+                t.turret_ang,
+                col(0x2C3E52, 1.0),
+            );
+        }
+    }
 
-    p.circle(cx, cy, 10.0 * s, col(0x0C131D, 1.0));
+    p.circle(cx, cy, 10.0 * sc * s, col(0x0C131D, 1.0));
     p.circle(
         cx,
         cy,
-        8.0 * s,
+        8.0 * sc * s,
         Color::new(c.r * 0.42, c.g * 0.42, c.b * 0.42, 1.0),
     );
     p.circle(
         cx,
         cy,
-        4.5 * s,
+        4.5 * sc * s,
         Color::new(c.r * 0.8, c.g * 0.8, c.b * 0.8, 1.0),
     );
-    p.circle(cx, cy, 1.8 * s, col(0x0B1119, 1.0));
+    p.circle(cx, cy, 1.8 * sc * s, col(0x0B1119, 1.0));
+
+    // Warden roof strobes + command ring.
+    if warden {
+        let blink = (app.clock * 3.2).sin();
+        for side in [-1.0f32, 1.0] {
+            let q = t.pos + perp * side * 6.5 * sc - dir * 2.0 * sc;
+            let (px, py) = v.pt(q);
+            let hot = blink * side > 0.0;
+            p.circle(
+                px,
+                py,
+                2.3 * s,
+                if hot {
+                    Color::new(0.35, 0.8, 1.0, 0.95)
+                } else {
+                    Color::new(1.0, 1.0, 1.0, 0.5)
+                },
+            );
+        }
+        p.circle_lines(cx, cy, 14.5 * sc * s, 1.1, col(C_CYAN, 0.4));
+    }
 
     if t.shield > 0.0 {
         let pulse = 0.35 + 0.25 * (app.clock * 9.0).sin().abs();
-        p.circle_lines(cx, cy, 24.0 * s, 1.2, Color::new(c.r, c.g, c.b, pulse));
+        p.circle_lines(cx, cy, 24.0 * sc * s, 1.2, Color::new(c.r, c.g, c.b, pulse));
         for k in 0..8 {
             let a = app.clock * 2.6 + k as f32 * std::f32::consts::TAU / 8.0;
             let d = Vec2::from_angle(a);
-            let (x0, y0) = v.pt(t.pos + d * 24.0);
-            let (x1, y1) = v.pt(t.pos + d * 28.0);
+            let (x0, y0) = v.pt(t.pos + d * 24.0 * sc);
+            let (x1, y1) = v.pt(t.pos + d * 28.0 * sc);
             p.line(x0, y0, x1, y1, 1.2, Color::new(c.r, c.g, c.b, pulse * 0.8));
         }
     }
@@ -1045,9 +1111,10 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
     }
 
     // health + reload + skill readiness
-    let frac = (t.hp / app.world.tuning.tank_hp).clamp(0.0, 1.0);
-    let w = 42.0 * s;
-    let hy = cy - 27.0 * s;
+    let hp_cap = tanksim::hp_cap(t.role);
+    let frac = (t.hp / hp_cap).clamp(0.0, 1.0);
+    let w = if warden { 54.0 } else { 42.0 } * s;
+    let hy = cy - 27.0 * sc * s;
     p.rect(
         cx - w * 0.5 - 1.0,
         hy - 1.0,
@@ -1092,11 +1159,15 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
     }
     p.text_center(
         &app.fonts.mono,
-        CALLSIGNS[id % CALLSIGNS.len()],
+        if warden { "WARDEN" } else { CALLSIGNS[id % CALLSIGNS.len()] },
         cx,
         hy - 12.0 * s,
-        9.0,
-        Color::new(1.0, 1.0, 1.0, 0.55),
+        if warden { 8.0 } else { 9.0 },
+        if warden {
+            warden_col(0.85)
+        } else {
+            Color::new(1.0, 1.0, 1.0, 0.55)
+        },
     );
 
     if app.focus == Some(id) {
@@ -1129,7 +1200,11 @@ fn draw_focus_chip(app: &App, p: &Painter) {
         return;
     };
     let t = &app.world.tanks[id];
-    let c = tank_color(id);
+    let c = if t.is_warden() {
+        warden_col(1.0)
+    } else {
+        tank_color(id)
+    };
     let x = ARENA_X + 16.0;
     let y = ARENA_Y + 16.0;
     let w = 262.0;
@@ -1137,9 +1212,15 @@ fn draw_focus_chip(app: &App, p: &Painter) {
     p.round_lines(x, y, w, 28.0, 0.25, 1.0, Color::new(c.r, c.g, c.b, 0.35));
     p.circle(x + 16.0, y + 14.0, 4.0, c);
     let piloted = if app.player == Some(id) { " // PILOTED" } else { "" };
+    let name = if t.is_warden() { "WARDEN" } else { CALLSIGNS[id % CALLSIGNS.len()] };
+    let id_label = if t.is_warden() {
+        "W-01".to_string()
+    } else {
+        format!("NT-{:02}", id + 1)
+    };
     p.text(
         &app.fonts.semi,
-        &format!("INSPECT  NT-{:02} // {}{}", id + 1, CALLSIGNS[id % CALLSIGNS.len()], piloted),
+        &format!("INSPECT  {} // {}{}", id_label, name, piloted),
         x + 28.0,
         y + 7.0,
         12.0,
@@ -1154,7 +1235,8 @@ fn draw_focus_chip(app: &App, p: &Painter) {
         8.5,
         col(C_DIM, 0.9),
     );
-    let hp = clamp01(t.hp / app.world.tuning.tank_hp.max(1.0));
+    let cap = tanksim::hp_cap(t.role);
+    let hp = clamp01(t.hp / cap.max(1.0));
     p.rect(
         x + w - 74.0,
         y + 13.0,
@@ -1185,10 +1267,26 @@ fn draw_kill_feed(app: &App, p: &Painter) {
         } else {
             1.0
         };
-        let kc = tank_color(e.killer);
-        let vc = tank_color(e.victim);
-        let kname = CALLSIGNS[e.killer % CALLSIGNS.len()];
-        let vname = CALLSIGNS[e.victim % CALLSIGNS.len()];
+        let kc = if e.killer < app.world.tanks.len() && app.world.tanks[e.killer].is_warden() {
+            warden_col(1.0)
+        } else {
+            tank_color(e.killer)
+        };
+        let vc = if e.victim < app.world.tanks.len() && app.world.tanks[e.victim].is_warden() {
+            warden_col(1.0)
+        } else {
+            tank_color(e.victim)
+        };
+        let kname = if e.killer < app.world.tanks.len() && app.world.tanks[e.killer].is_warden() {
+            "WARDEN"
+        } else {
+            CALLSIGNS[e.killer % CALLSIGNS.len()]
+        };
+        let vname = if e.victim < app.world.tanks.len() && app.world.tanks[e.victim].is_warden() {
+            "WARDEN"
+        } else {
+            CALLSIGNS[e.victim % CALLSIGNS.len()]
+        };
         let mid = "  eliminated  ";
         let w = p.text_w(&app.fonts.semi, kname, 12.0)
             + p.text_w(&app.fonts.medium, mid, 11.0)

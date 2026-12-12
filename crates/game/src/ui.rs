@@ -17,6 +17,24 @@ pub fn sound_rect() -> Rect {
 pub fn restart_rect() -> Rect {
     Rect::new(1802.0, 28.0, 70.0, 40.0)
 }
+/// PILOT button (possess / release the focused tank; finger-friendly).
+pub fn pilot_rect() -> Rect {
+    Rect::new(1520.0, 28.0, 104.0, 40.0)
+}
+
+/// True when the viewport cannot show the full 1920-wide design (tablets):
+/// the side panel would be cut off, so HUD elements fold into the battle
+/// view instead.
+///
+/// NOTE: with the Painter's min() letterbox the full design width is always
+/// visible on any aspect ratio (wider/taller windows just get letterbox
+/// bars), so this never triggers in practice. Kept as the hook for a future
+/// portrait-first layout; the portrait case itself is handled by the rotate
+/// hint instead.
+pub fn compact(_p: &Painter) -> bool {
+    false
+}
+
 pub fn card_rect(i: usize) -> Rect {
     Rect::new(
         CARD_X,
@@ -34,9 +52,51 @@ fn hover(p: &Painter, r: Rect) -> bool {
 }
 
 pub fn draw_hud(app: &App, p: &Painter) {
+    // Portrait screens: the battle is landscape-first; ask for a turn
+    // rather than rendering a cramped sliver of the battlefield.
+    let aspect = screen_width() / screen_height().max(1.0);
+    if aspect < 0.95 && app.started {
+        draw_rotate_hint(app, p);
+        return;
+    }
     draw_header(app, p);
     draw_panel(app, p);
     draw_footer(app, p);
+}
+
+/// Rotate-device hint for portrait viewports (tablets held upright).
+fn draw_rotate_hint(app: &App, p: &Painter) {
+    p.rect(0.0, 0.0, BASE_W, BASE_H, Color::new(0.01, 0.02, 0.04, 0.92));
+    let cx = BASE_W * 0.5;
+    let cy = BASE_H * 0.5;
+    // spinning device glyph
+    let wob = (app.clock * 2.0).sin() * 0.14;
+    let r = 74.0;
+    p.round_lines(cx - r * 0.62, cy - r, r * 1.24, r * 2.0, 0.2, 3.0, col(C_CYAN, 0.6));
+    p.round_rect(
+        cx - r * 0.5,
+        cy - r * 0.86 + wob * 40.0,
+        r,
+        r * 1.72,
+        0.18,
+        Color::new(0.05, 0.16, 0.22, 0.85),
+    );
+    p.text_center(
+        &app.fonts.bold,
+        "ROTATE TO LANDSCAPE",
+        cx,
+        cy + r + 66.0,
+        34.0,
+        col(C_TEXT, 0.95),
+    );
+    p.text_center(
+        &app.fonts.mono,
+        "THE BATTLEFIELD IS WIDE · TURN YOUR DEVICE SIDEWAYS",
+        cx,
+        cy + r + 106.0,
+        11.0,
+        col(C_DIM, 0.9),
+    );
 }
 
 fn draw_header(app: &App, p: &Painter) {
@@ -161,8 +221,40 @@ fn draw_header(app: &App, p: &Painter) {
         col(C_DIMMER, 0.9),
     );
 
+    // live perf readout (toggle in the dev console; AUTO tier is resolved
+    // from the measured framerate so the chip doubles as proof the
+    // quality governor is working)
+    if app.dev.show_fps {
+        let tier = ["HIGH", "BALANCED", "LITE"][app.dev.resolved as usize % 3];
+        p.text_right(
+            &app.fonts.mono,
+            &format!("{:.0} FPS", app.fps),
+            1894.0,
+            26.0,
+            13.0,
+            col(C_TEXT, 0.92),
+        );
+        p.text_right(
+            &app.fonts.mono,
+            &format!("FX {}  ·  EVO {}/F", tier, crate::evo_budget(app)),
+            1894.0,
+            46.0,
+            8.0,
+            col(C_DIM, 0.9),
+        );
+    }
+
     // buttons
     for (rect, icon, active) in [
+        (
+            pilot_rect(),
+            Icon::Text(if app.player.is_some() {
+                "RELEASE".to_string()
+            } else {
+                "PILOT".to_string()
+            }),
+            app.player.is_some(),
+        ),
         (pause_rect(), Icon::Pause(app.paused), app.paused),
         (
             speed_rect(),
@@ -268,6 +360,10 @@ fn draw_button(app: &App, p: &Painter, r: Rect, icon: Icon, active: bool, hovere
 }
 
 fn draw_panel(app: &App, p: &Painter) {
+    // The Painter letterboxes the 1920x1080 design into any window, so the
+    // side panel is always fully visible (even on tablets); only portrait
+    // viewports get the rotate hint instead.
+    let _ = compact(p);
     p.round_rect(
         PANEL_X,
         PANEL_Y,
@@ -356,15 +452,26 @@ fn draw_panel(app: &App, p: &Painter) {
             app.meta.generations
         ),
         PANEL_X + 16.0,
-        PANEL_Y + PANEL_H - 18.0,
+        PANEL_Y + PANEL_H - 34.0,
         8.5,
         col(C_DIMMER, 0.95),
     );
+    // Warden model provenance line (click it in the dev console for more).
+    if let Some(w) = app.warden.as_ref() {
+        p.text(
+            &app.fonts.mono,
+            &format!("WARDEN {} · {:.0}µs/dec", w.source, w.infer_us),
+            PANEL_X + 16.0,
+            PANEL_Y + PANEL_H - 21.0,
+            8.5,
+            warden_col(0.9),
+        );
+    }
     p.text_right(
         &app.fonts.mono,
         "60 HZ",
         PANEL_X + PANEL_W - 16.0,
-        PANEL_Y + PANEL_H - 18.0,
+        PANEL_Y + PANEL_H - 34.0,
         8.5,
         col(C_DIMMER, 0.95),
     );
@@ -610,6 +717,8 @@ fn hp_col(f: f32) -> Color {
     }
 }
 
+/// Tablet mini-card strip: eight compact chips along the bottom of the
+/// battle view (callsign, hp bar, kills), plus the Warden status tail.
 fn draw_footer(app: &App, p: &Painter) {
     p.rect(0.0, FOOTER_Y, BASE_W, BASE_H - FOOTER_Y, col(0x05080F, 0.8));
     p.line(
@@ -732,7 +841,7 @@ pub fn draw_intro(app: &App, p: &Painter) {
     p.circle(cx, 338.0, 3.0, col(C_CYAN, 0.8));
     p.text_center(
         &app.fonts.semi,
-        "EIGHT TANKS  ·  EIGHT BRAINS  ·  ZERO HUMANS",
+        "EIGHT TANKS  ·  EIGHT BRAINS  ·  ONE AI ORDER-KEEPER",
         cx,
         356.0,
         19.0,
@@ -745,6 +854,14 @@ pub fn draw_intro(app: &App, p: &Painter) {
         388.0,
         12.5,
         col(C_DIM, 0.95),
+    );
+    p.text_center(
+        &app.fonts.medium,
+        "The WARDEN - a cloud-delivered AI model - patrols to keep the battle honest.",
+        cx,
+        408.0,
+        12.5,
+        warden_col(0.8),
     );
 
     // roster
@@ -797,9 +914,16 @@ pub fn draw_intro(app: &App, p: &Painter) {
         (format!("{}", app.brains.len()), "INDEPENDENT MODELS"),
         (format!("{}", app.meta.params), "PARAMETERS EACH"),
         (format!("{}", app.meta.generations), "PPO ITERS"),
+        (
+            app.warden
+                .as_ref()
+                .map(|_| "1".to_string())
+                .unwrap_or_else(|| "0".to_string()),
+            "CLOUD WARDEN MODEL",
+        ),
     ];
     let mw = 230.0;
-    let mstart = cx - (mw * 3.0 + 24.0) * 0.5;
+    let mstart = cx - (mw * metrics.len() as f32 + 24.0 * (metrics.len() as f32 - 1.0)) * 0.5;
     for (i, (v, label)) in metrics.iter().enumerate() {
         let x = mstart + i as f32 * (mw + 12.0);
         p.text_center(
@@ -808,7 +932,11 @@ pub fn draw_intro(app: &App, p: &Painter) {
             x + mw * 0.5,
             606.0,
             30.0,
-            col(C_TEXT, 0.95),
+            if label.starts_with("CLOUD") {
+                warden_col(0.95)
+            } else {
+                col(C_TEXT, 0.95)
+            },
         );
         p.text_center(
             &app.fonts.mono,
@@ -846,7 +974,7 @@ pub fn draw_intro(app: &App, p: &Painter) {
     );
     p.text_center(
         &app.fonts.mono,
-        "MOUSE  /  SPACE",
+        "TAP  /  CLICK  /  SPACE",
         cx,
         by + 44.0,
         8.5,

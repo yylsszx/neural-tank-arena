@@ -12,6 +12,12 @@ cp target/wasm32-unknown-unknown/release/game.wasm web/dist/game.wasm
 cp web/mq_js_bundle.js web/dist/mq_js_bundle.js
 cp web/index.html web/dist/index.html
 cp web/style.css web/dist/style.css
+# The Warden's cloud-downloadable small model (hot-swappable in-game).
+if [[ -f assets/guardian.json ]]; then
+  cp assets/guardian.json web/dist/guardian.json
+else
+  echo "!! warning: assets/guardian.json missing - the warden falls back to the compiled-in model"
+fi
 mkdir -p web/dist/assets/fonts
 cp web/assets/favicon.svg web/dist/assets/
 cp web/assets/fonts/*.ttf web/dist/assets/fonts/

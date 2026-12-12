@@ -118,6 +118,14 @@ pub const TANK_HEX: [u32; 8] = [
     0x3BE8FF, 0xFF9F43, 0xFF5C9D, 0x9DFF6A, 0xB48CFF, 0xFFD23F, 0xFF5C5C, 0x4DFFC3,
 ];
 
+/// The Warden's order-keeper livery: cold steel-silver, worn by no brawler.
+pub const WARDEN_HEX: u32 = 0xBFD4F2;
+
+#[inline]
+pub fn warden_col(a: f32) -> Color {
+    col(WARDEN_HEX, a)
+}
+
 pub const CALLSIGNS: [&str; 8] = [
     "NOVA", "VIPER", "ECHO", "RAVEN", "ATLAS", "GHOST", "ONYX", "BLAZE",
 ];
