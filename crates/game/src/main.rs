@@ -5,7 +5,7 @@ mod theme;
 mod ui;
 
 use macroquad::prelude::*;
-use tanksim::nn::{BrainMeta, BrainPack, HIDDEN, INPUTS, OUTPUTS};
+use tanksim::nn::{BrainMeta, BrainPack, HIDDEN, HIDDEN2, INPUTS, OUTPUTS};
 use tanksim::{Brain, Control, Event, Vec2, World, TICK};
 
 use audio::{Sfx, SfxKind};
@@ -34,6 +34,7 @@ pub struct App {
     pub sfx: Option<Sfx>,
     pub fx: Fx,
     pub hidden: Vec<[f32; HIDDEN]>,
+    pub hidden2: Vec<[f32; HIDDEN2]>,
     pub outputs: Vec<[f32; OUTPUTS]>,
     pub focus: Option<usize>,
     pub paused: bool,
@@ -64,6 +65,7 @@ impl App {
             sfx,
             fx: Fx::new(),
             hidden: vec![[0.0; HIDDEN]; 8],
+            hidden2: vec![[0.0; HIDDEN2]; 8],
             outputs: vec![[0.0; OUTPUTS]; 8],
             focus: None,
             paused: false,
@@ -101,6 +103,7 @@ impl App {
         self.hit_flash = [0.0; 8];
         self.track_accum = 0.0;
         self.hidden = vec![[0.0; HIDDEN]; 8];
+        self.hidden2 = vec![[0.0; HIDDEN2]; 8];
         self.outputs = vec![[0.0; OUTPUTS]; 8];
         self.banner = Some(Banner {
             title: "ROUND 01".to_string(),
@@ -166,6 +169,7 @@ impl App {
             world,
             brains,
             hidden,
+            hidden2,
             outputs,
             ..
         } = self;
@@ -184,7 +188,7 @@ impl App {
             }
             let mut obs = [0.0f32; INPUTS];
             world.observe_tank(i, &mut obs);
-            brains[b].forward(&obs, &mut hidden[b], &mut outputs[b]);
+            brains[b].forward(&obs, &mut hidden[b], &mut hidden2[b], &mut outputs[b]);
             world.tanks[i].control = Control::from_outputs(&outputs[b]);
         }
         world.step(TICK);

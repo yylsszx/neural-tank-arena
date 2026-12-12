@@ -494,7 +494,7 @@ fn draw_card(app: &App, p: &Painter, i: usize, max_kills: u32) {
     }
 
     // hidden layer activation strip
-    let hidden_label = format!("HIDDEN {}", HIDDEN);
+    let hidden_label = format!("HIDDEN {} · {}", HIDDEN, tanksim::nn::HIDDEN2);
     p.text(
         &app.fonts.mono,
         &hidden_label,

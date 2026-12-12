@@ -11,7 +11,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use tanksim::nn::{gauss, Brain, BrainMeta, BrainPack, HIDDEN, INPUTS, OUTPUTS};
+use tanksim::nn::{gauss, Brain, BrainMeta, BrainPack, HIDDEN, HIDDEN2, INPUTS, OUTPUTS};
 use tanksim::*;
 
 pub const AGENTS: usize = 8;
@@ -156,9 +156,10 @@ impl Policy {
     }
 
     fn sample(&self, obs: &[f32; INPUTS], rng: &mut Rng) -> Action {
-        let mut hidden = [0.0f32; HIDDEN];
+        let mut h1 = [0.0f32; HIDDEN];
+        let mut h2 = [0.0f32; HIDDEN2];
         let mut out = [0.0f32; OUTPUTS];
-        self.brain.forward(obs, &mut hidden, &mut out);
+        self.brain.forward(obs, &mut h1, &mut h2, &mut out);
         let mut act = Action::default();
         let mut logp = 0.0f32;
         for j in 0..3 {
@@ -178,9 +179,10 @@ impl Policy {
     }
 
     fn log_prob(&self, obs: &[f32; INPUTS], act: &Action) -> f32 {
-        let mut hidden = [0.0f32; HIDDEN];
+        let mut h1 = [0.0f32; HIDDEN];
+        let mut h2 = [0.0f32; HIDDEN2];
         let mut out = [0.0f32; OUTPUTS];
-        self.brain.forward(obs, &mut hidden, &mut out);
+        self.brain.forward(obs, &mut h1, &mut h2, &mut out);
         let mut logp = 0.0f32;
         for j in 0..3 {
             let std = self.log_std[j].exp().max(1e-4);
@@ -194,9 +196,10 @@ impl Policy {
     }
 
     fn act_deterministic(&self, obs: &[f32; INPUTS]) -> Control {
-        let mut hidden = [0.0f32; HIDDEN];
+        let mut h1 = [0.0f32; HIDDEN];
+        let mut h2 = [0.0f32; HIDDEN2];
         let mut out = [0.0f32; OUTPUTS];
-        self.brain.forward(obs, &mut hidden, &mut out);
+        self.brain.forward(obs, &mut h1, &mut h2, &mut out);
         Control {
             throttle: out[0].clamp(-1.0, 1.0),
             steer: out[1].clamp(-1.0, 1.0),
@@ -249,6 +252,10 @@ pub fn run(cfg: &Config) {
     for _ in 0..AGENTS {
         critics.push(Critic::new(&mut rng));
     }
+    // Optimizer state persists across iterations; resetting Adam every
+    // iteration would throw away momentum and bias correction.
+    let mut popt: Vec<PolicyOpt> = (0..AGENTS).map(|_| PolicyOpt::new()).collect();
+    let mut vopt: Vec<CriticOpt> = (0..AGENTS).map(|_| CriticOpt::new()).collect();
     if loaded > 0 {
         println!(
             "resumed {loaded} policies from {}",
@@ -301,32 +308,55 @@ pub fn run(cfg: &Config) {
         }
 
         let mut batches: Vec<Vec<Step>> = (0..AGENTS).map(|_| Vec::new()).collect();
-        for i in 0..AGENTS {
-            let lineup = sample_lineup(&league, &mut rng);
-            let seed = mix64(
-                cfg.seed
-                    ^ (iter as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                    ^ (i as u64).wrapping_mul(0xD1B5_4A32_1F3B_5C7D),
-            );
-            collect_focal(
-                &policies[i],
-                &critics[i],
-                &mut batches[i],
-                &mut rng,
-                &lineup,
-                seed,
-                steps_per_agent,
-            );
-        }
-        for i in 0..AGENTS {
-            let batch = build_batch(&batches[i]);
-            train_policy(
-                &mut policies[i],
-                &mut critics[i],
-                &batch,
-                iter as u64 + i as u64,
-            );
-        }
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(AGENTS);
+            for (i, slot) in batches.iter_mut().enumerate() {
+                let seed = mix64(
+                    cfg.seed
+                        ^ (iter as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ (i as u64).wrapping_mul(0xD1B5_4A32_1F3B_5C7D),
+                );
+                let policy = &policies[i];
+                let critic = &critics[i];
+                let league_ref = &league;
+                handles.push(scope.spawn(move || {
+                    let mut local = Rng::new(seed ^ 0x51ED_2025);
+                    let lineup = sample_lineup(league_ref, &mut local);
+                    collect_focal(
+                        policy,
+                        critic,
+                        slot,
+                        &mut local,
+                        &lineup,
+                        seed,
+                        steps_per_agent,
+                    );
+                }));
+            }
+            for h in handles {
+                h.join().unwrap();
+            }
+        });
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(AGENTS);
+            for (i, ((((policy, critic), op), ov), batch_steps)) in policies
+                .iter_mut()
+                .zip(critics.iter_mut())
+                .zip(popt.iter_mut())
+                .zip(vopt.iter_mut())
+                .zip(batches.iter())
+                .enumerate()
+            {
+                let batch = build_batch(batch_steps);
+                let seed = iter as u64 + i as u64;
+                handles.push(scope.spawn(move || {
+                    train_policy(policy, critic, op, ov, &batch, seed);
+                }));
+            }
+            for h in handles {
+                h.join().unwrap();
+            }
+        });
 
         if iter % 8 == 0 {
             let pick = rng.range_usize(0, AGENTS);
@@ -371,6 +401,8 @@ pub fn run(cfg: &Config) {
                 "damage_taken": stats.dmg_taken / games,
                 "accuracy": acc,
                 "avg_distance": mean_dist,
+                "dodge": dodge_pct(&stats),
+                "evades": stats.evades / games,
                 "league": league.len(),
             }));
             if score > best_score {
@@ -437,7 +469,8 @@ fn collect_focal(
     world.round_time = 1_000.0;
     let mut obs = [0.0f32; INPUTS];
     let mut oobs = [0.0f32; INPUTS];
-    let mut ohidden = [0.0f32; HIDDEN];
+    let mut oh1 = [0.0f32; HIDDEN];
+    let mut oh2 = [0.0f32; HIDDEN2];
     let mut oout = [0.0f32; OUTPUTS];
     let mut vhidden = [0.0f32; VH];
 
@@ -478,7 +511,7 @@ fn collect_focal(
             } else {
                 let brain = &opponents[(idx - 1 - SCRIPTED_OPPONENTS).min(opponents.len() - 1)];
                 world.observe_tank(idx, &mut oobs);
-                brain.forward(&oobs, &mut ohidden, &mut oout);
+                brain.forward(&oobs, &mut oh1, &mut oh2, &mut oout);
                 world.tanks[idx].control = Control::from_outputs(&oout);
             }
         }
@@ -489,7 +522,7 @@ fn collect_focal(
             let died = after.deaths > before.deaths;
             let mut reward = 0.0025;
             reward += 0.060 * (after.dmg_dealt - before.dmg_dealt);
-            reward -= 0.030 * (after.dmg_taken - before.dmg_taken);
+            reward -= 0.045 * (after.dmg_taken - before.dmg_taken);
             reward += 14.0 * (after.kills - before.kills) as f32;
             reward += 0.35 * (after.hits - before.hits) as f32;
             reward -= 0.006 * (after.shots - before.shots) as f32;
@@ -502,7 +535,7 @@ fn collect_focal(
                     .iter()
                     .filter(|e| matches!(e, Event::Evade { tank: 0, .. }))
                     .count();
-                reward += 0.2 * ev as f32;
+                reward += 0.45 * ev as f32;
             }
             batch.push(Step {
                 obs,
@@ -577,7 +610,7 @@ fn shaping(world: &World, tank: &Tank, id: usize) -> f32 {
                 -1.0
             };
             let escape = dir.perp() * sign;
-            r += 0.010 * (tank.vel.dot(escape) / MAX_SPEED).clamp(0.0, 1.0) * urgency;
+            r += 0.020 * (tank.vel.dot(escape) / MAX_SPEED).clamp(0.0, 1.0) * urgency;
         }
     }
     r
@@ -636,6 +669,8 @@ struct Grads {
     gb1: Vec<f32>,
     gw2: Vec<f32>,
     gb2: Vec<f32>,
+    gw3: Vec<f32>,
+    gb3: Vec<f32>,
     log_std: [f32; 3],
 }
 
@@ -644,8 +679,10 @@ impl Grads {
         Self {
             gw1: vec![0.0; INPUTS * HIDDEN],
             gb1: vec![0.0; HIDDEN],
-            gw2: vec![0.0; HIDDEN * OUTPUTS],
-            gb2: vec![0.0; OUTPUTS],
+            gw2: vec![0.0; HIDDEN * HIDDEN2],
+            gb2: vec![0.0; HIDDEN2],
+            gw3: vec![0.0; HIDDEN2 * OUTPUTS],
+            gb3: vec![0.0; OUTPUTS],
             log_std: [0.0; 3],
         }
     }
@@ -654,6 +691,8 @@ impl Grads {
         self.gb1.iter_mut().for_each(|v| *v = 0.0);
         self.gw2.iter_mut().for_each(|v| *v = 0.0);
         self.gb2.iter_mut().for_each(|v| *v = 0.0);
+        self.gw3.iter_mut().for_each(|v| *v = 0.0);
+        self.gb3.iter_mut().for_each(|v| *v = 0.0);
         self.log_std = [0.0; 3];
     }
     fn norm(&self) -> f32 {
@@ -662,6 +701,8 @@ impl Grads {
             .chain(self.gb1.iter())
             .chain(self.gw2.iter())
             .chain(self.gb2.iter())
+            .chain(self.gw3.iter())
+            .chain(self.gb3.iter())
             .chain(self.log_std.iter())
             .map(|v| v * v)
             .sum::<f32>()
@@ -737,6 +778,8 @@ struct PolicyOpt {
     b1: Adam,
     w2: Adam,
     b2: Adam,
+    w3: Adam,
+    b3: Adam,
     log_std: Adam,
 }
 impl PolicyOpt {
@@ -744,8 +787,10 @@ impl PolicyOpt {
         Self {
             w1: Adam::new(INPUTS * HIDDEN),
             b1: Adam::new(HIDDEN),
-            w2: Adam::new(HIDDEN * OUTPUTS),
-            b2: Adam::new(OUTPUTS),
+            w2: Adam::new(HIDDEN * HIDDEN2),
+            b2: Adam::new(HIDDEN2),
+            w3: Adam::new(HIDDEN2 * OUTPUTS),
+            b3: Adam::new(OUTPUTS),
             log_std: Adam::new(3),
         }
     }
@@ -767,7 +812,14 @@ impl CriticOpt {
     }
 }
 
-fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u64) {
+fn train_policy(
+    policy: &mut Policy,
+    critic: &mut Critic,
+    opt_p: &mut PolicyOpt,
+    opt_v: &mut CriticOpt,
+    batch: &Batch,
+    seed: u64,
+) {
     if batch.obs.is_empty() {
         return;
     }
@@ -776,8 +828,6 @@ fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u
     let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9) ^ 0xABCD_EF01);
     let mut pg = Grads::new();
     let mut cg = CriticGrads::new();
-    let mut opt_p = PolicyOpt::new();
-    let mut opt_v = CriticOpt::new();
 
     for _epoch in 0..EPOCHS {
         rng.shuffle(&mut order);
@@ -794,9 +844,10 @@ fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u
                 };
                 let adv = batch.adv[idx];
 
-                let mut h = [0.0f32; HIDDEN];
+                let mut h1 = [0.0f32; HIDDEN];
+                let mut h2 = [0.0f32; HIDDEN2];
                 let mut out = [0.0f32; OUTPUTS];
-                policy.brain.forward(obs, &mut h, &mut out);
+                policy.brain.forward(obs, &mut h1, &mut h2, &mut out);
                 let logp = policy.log_prob(obs, &act);
                 let ratio = (logp - batch.old_logp[idx]).exp().clamp(0.0, 12.0);
                 let clipped =
@@ -816,7 +867,7 @@ fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u
                 dout[3] = dlogp * FIRE_SCALE * (fire - p)
                     - ENT_COEF * (FIRE_SCALE * p * (1.0 - p) * (-z));
 
-                backprop_brain(&policy.brain, obs, &h, &out, &dout, &mut pg);
+                backprop_brain(&policy.brain, obs, &h1, &h2, &out, &dout, &mut pg);
 
                 let mut vh = [0.0f32; VH];
                 let v = critic.forward(obs, &mut vh);
@@ -839,6 +890,12 @@ fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u
             opt_p
                 .b2
                 .step(&mut policy.brain.b2, &pg.gb2, scale * pscale, POLICY_LR);
+            opt_p
+                .w3
+                .step(&mut policy.brain.w3, &pg.gw3, scale * pscale, POLICY_LR);
+            opt_p
+                .b3
+                .step(&mut policy.brain.b3, &pg.gb3, scale * pscale, POLICY_LR);
             opt_p
                 .log_std
                 .step(&mut policy.log_std, &pg.log_std, scale * pscale, POLICY_LR);
@@ -870,28 +927,41 @@ fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u
 fn backprop_brain(
     brain: &Brain,
     x: &[f32; INPUTS],
-    hidden: &[f32; HIDDEN],
+    h1: &[f32; HIDDEN],
+    h2: &[f32; HIDDEN2],
     out: &[f32; OUTPUTS],
     dout: &[f32; OUTPUTS],
     g: &mut Grads,
 ) {
-    let mut dz2 = [0.0f32; OUTPUTS];
-    for j in 0..OUTPUTS {
-        dz2[j] = dout[j] * (1.0 - out[j] * out[j]);
-        g.gb2[j] += dz2[j];
-        for h in 0..HIDDEN {
-            g.gw2[j * HIDDEN + h] += dz2[j] * hidden[h];
+    let mut dz3 = [0.0f32; OUTPUTS];
+    for k in 0..OUTPUTS {
+        dz3[k] = dout[k] * (1.0 - out[k] * out[k]);
+        g.gb3[k] += dz3[k];
+        for h in 0..HIDDEN2 {
+            g.gw3[k * HIDDEN2 + h] += dz3[k] * h2[h];
         }
     }
-    for h in 0..HIDDEN {
+    let mut dz2 = [0.0f32; HIDDEN2];
+    for h in 0..HIDDEN2 {
         let mut acc = 0.0;
-        for j in 0..OUTPUTS {
-            acc += brain.w2[j * HIDDEN + h] * dz2[j];
+        for k in 0..OUTPUTS {
+            acc += brain.w3[k * HIDDEN2 + h] * dz3[k];
         }
-        let dz1 = acc * (1.0 - hidden[h] * hidden[h]);
-        g.gb1[h] += dz1;
-        for i in 0..INPUTS {
-            g.gw1[h * INPUTS + i] += dz1 * x[i];
+        dz2[h] = acc * (1.0 - h2[h] * h2[h]);
+        g.gb2[h] += dz2[h];
+        for i in 0..HIDDEN {
+            g.gw2[h * HIDDEN + i] += dz2[h] * h1[i];
+        }
+    }
+    for i in 0..HIDDEN {
+        let mut acc = 0.0;
+        for h in 0..HIDDEN2 {
+            acc += brain.w2[h * HIDDEN + i] * dz2[h];
+        }
+        let dz1 = acc * (1.0 - h1[i] * h1[i]);
+        g.gb1[i] += dz1;
+        for j in 0..INPUTS {
+            g.gw1[i * INPUTS + j] += dz1 * x[j];
         }
     }
 }
@@ -969,7 +1039,8 @@ fn evaluate_vs(
     let mut per_agent = vec![0.0f32; AGENTS];
     let mut obs = [0.0f32; INPUTS];
     let mut oobs = [0.0f32; INPUTS];
-    let mut ohidden = [0.0f32; HIDDEN];
+    let mut oh1 = [0.0f32; HIDDEN];
+    let mut oh2 = [0.0f32; HIDDEN2];
     let mut oout = [0.0f32; OUTPUTS];
 
     for (agent, policy) in policies.iter().enumerate() {
@@ -1000,7 +1071,7 @@ fn evaluate_vs(
                         let brain =
                             &opponents[(idx - 1 - SCRIPTED_OPPONENTS).min(opponents.len() - 1)];
                         world.observe_tank(idx, &mut oobs);
-                        brain.forward(&oobs, &mut ohidden, &mut oout);
+                        brain.forward(&oobs, &mut oh1, &mut oh2, &mut oout);
                         world.tanks[idx].control = Control::from_outputs(&oout);
                     }
                 }
@@ -1058,15 +1129,16 @@ fn save_pack(policies: &[Policy], fitness: &[f32], iterations: u32, score: f32, 
     });
     let pack = BrainPack {
         meta: BrainMeta {
-            version: 2,
+            version: 3,
             generations: iterations,
             population: policies.len(),
             params: tanksim::PARAMS,
             inputs: INPUTS,
             hidden: HIDDEN,
+            hidden2: HIDDEN2,
             outputs: OUTPUTS,
             note: format!(
-                "League PPO self-play, {iterations} iterations, 8 independent policies, behavior-clone warm start, shaped evasion/distance rewards. Mean eval score {score:.1}."
+                "League PPO self-play, {iterations} iterations, 8 independent policies, three-layer 106->128->128->4 nets with line-of-sight vision grid, behavior-clone warm start, shaped evasion/distance rewards. Mean eval score {score:.1}."
             ),
         },
         fitness: order.iter().map(|i| fitness[*i]).collect(),
@@ -1097,6 +1169,7 @@ fn write_report(
             "best_score": best_score,
             "obs": INPUTS,
             "hidden": HIDDEN,
+            "hidden2": HIDDEN2,
             "agents": AGENTS,
             "league_size": league_size,
             "history": history,
@@ -1146,20 +1219,23 @@ fn behavior_clone(rng: &mut Rng) -> Brain {
             pg.zero();
             for &idx in chunk {
                 let (x, target) = &data[idx];
-                let mut h = [0.0f32; HIDDEN];
+                let mut h1 = [0.0f32; HIDDEN];
+                let mut h2 = [0.0f32; HIDDEN2];
                 let mut out = [0.0f32; OUTPUTS];
-                brain.forward(x, &mut h, &mut out);
+                brain.forward(x, &mut h1, &mut h2, &mut out);
                 let mut dout = [0.0f32; OUTPUTS];
                 for j in 0..OUTPUTS {
                     dout[j] = (out[j] - target[j]) * 2.0 / OUTPUTS as f32;
                 }
-                backprop_brain(&brain, x, &h, &out, &dout, &mut pg);
+                backprop_brain(&brain, x, &h1, &h2, &out, &dout, &mut pg);
             }
             let scale = 1.0 / chunk.len() as f32;
             opt.w1.step(&mut brain.w1, &pg.gw1, scale, 3e-3);
             opt.b1.step(&mut brain.b1, &pg.gb1, scale, 3e-3);
             opt.w2.step(&mut brain.w2, &pg.gw2, scale, 3e-3);
             opt.b2.step(&mut brain.b2, &pg.gb2, scale, 3e-3);
+            opt.w3.step(&mut brain.w3, &pg.gw3, scale, 3e-3);
+            opt.b3.step(&mut brain.b3, &pg.gb3, scale, 3e-3);
         }
     }
     let (mse1, fire_acc) = clone_metrics(&brain, &data);
@@ -1174,7 +1250,8 @@ fn behavior_clone(rng: &mut Rng) -> Brain {
 }
 
 fn clone_metrics(brain: &Brain, data: &[([f32; INPUTS], [f32; OUTPUTS])]) -> (f32, f32) {
-    let mut hidden = [0.0f32; HIDDEN];
+    let mut h1 = [0.0f32; HIDDEN];
+    let mut h2 = [0.0f32; HIDDEN2];
     let mut out = [0.0f32; OUTPUTS];
     let mut se = 0.0f32;
     let mut count = 0usize;
@@ -1184,7 +1261,7 @@ fn clone_metrics(brain: &Brain, data: &[([f32; INPUTS], [f32; OUTPUTS])]) -> (f3
         if k % step != 0 {
             continue;
         }
-        brain.forward(x, &mut hidden, &mut out);
+        brain.forward(x, &mut h1, &mut h2, &mut out);
         for j in 0..OUTPUTS {
             let d = out[j] - target[j];
             se += d * d;

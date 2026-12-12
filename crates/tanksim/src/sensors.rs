@@ -10,7 +10,16 @@ const WALL_DIRS: [f32; 8] = [
     0.0, 0.7853982, 1.5707964, 2.3561945, 3.1415927, -2.3561945, -1.5707964, -0.7853982,
 ];
 
-/// Builds the 52-value observation vector for one tank.
+/// Egocentric visual grid: 9 sectors x 3 range bands x 2 channels
+/// (enemy hull, hostile shell). Everything in the grid is line-of-sight
+/// checked, so a tank only perceives what it could actually see.
+const GRID_SECTORS: usize = 9;
+const GRID_BANDS: usize = 3;
+const GRID_CHANNELS: usize = 2;
+const GRID_BASE: usize = 52;
+const GRID_BAND_EDGES: [f32; 4] = [0.0, 200.0, 420.0, 700.0];
+
+/// Builds the 106-value observation vector for one tank.
 ///
 /// Layout:
 ///  0      hp / 100
@@ -19,14 +28,17 @@ const WALL_DIRS: [f32; 8] = [
 ///  3,4    body heading sin / cos
 ///  5,6    turret heading relative to body sin / cos
 ///  7..15  eight wall proximity rays (every 45 degrees, body frame)
-///  15..33 three nearest enemies, 6 values each:
+///  15..33 three nearest *visible* enemies, 6 values each:
 ///         sin(bearing), cos(bearing), distance, radial vel, tangential vel, hp
 ///  33..45 two most urgent inbound bullets, 6 values each:
 ///         sin(bearing rel. body), cos(bearing rel. body), distance,
 ///         closing speed, signed lateral miss distance, time-to-impact
-///  45,46  nearest enemy's aim alignment on us, nearest enemy's reload readiness
-///  47     line of sight to nearest enemy is clear
+///  45,46  nearest visible enemy's aim alignment on us, its reload readiness
+///  47     line of sight to nearest visible enemy is clear
 ///  48..52 distance to arena edges (nearness)
+///  52..106 egocentric vision grid (9 sectors x 3 bands x 2 channels):
+///         per cell, enemy hull presence then hostile shell presence,
+///         graded by distance inside the band, zero when occluded.
 pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
     let arena: &Arena = &world.arena;
     out[0] = (tank.hp / 100.0).clamp(0.0, 1.0);
@@ -50,7 +62,15 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
         if i == tank.id || !other.alive {
             continue;
         }
-        let d = (other.pos - tank.pos).len();
+        let to = other.pos - tank.pos;
+        let d = to.len();
+        if d < 1.0 {
+            continue;
+        }
+        // Perception is line-of-sight limited: hulls behind cover are unseen.
+        if arena.ray(tank.pos, to * (1.0 / d), d) < d - 18.0 {
+            continue;
+        }
         if d < nearest[0].0 {
             nearest[2] = nearest[1];
             nearest[1] = nearest[0];
@@ -148,13 +168,7 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
         let aim_err = wrap_pi(to_us.angle() - other.turret_ang);
         out[45] = aim_err.cos().max(0.0);
         out[46] = 1.0 - (other.cooldown / FIRE_COOLDOWN).clamp(0.0, 1.0);
-        let dist = to_us.len();
-        let los = arena.ray(
-            tank.pos + Vec2::from_angle(tank.turret_ang) * 18.0,
-            Vec2::from_angle(tank.turret_ang),
-            dist,
-        );
-        out[47] = if los > dist - 18.0 { 1.0 } else { 0.0 };
+        out[47] = 1.0;
     } else {
         out[45] = 0.0;
         out[46] = 0.0;
@@ -165,4 +179,60 @@ pub fn observe(world: &World, tank: &Tank, out: &mut [f32; INPUTS]) {
     out[49] = 1.0 - ((WORLD_W - tank.pos.x) / 450.0).clamp(0.0, 1.0);
     out[50] = 1.0 - (tank.pos.y / 450.0).clamp(0.0, 1.0);
     out[51] = 1.0 - ((WORLD_H - tank.pos.y) / 450.0).clamp(0.0, 1.0);
+
+    for v in out[GRID_BASE..].iter_mut() {
+        *v = 0.0;
+    }
+    for (i, other) in world.tanks.iter().enumerate() {
+        if i == tank.id || !other.alive {
+            continue;
+        }
+        let to = other.pos - tank.pos;
+        let d = to.len();
+        if d < 1.0 || d > GRID_BAND_EDGES[GRID_BANDS] {
+            continue;
+        }
+        if arena.ray(tank.pos, to * (1.0 / d), d) < d - 18.0 {
+            continue;
+        }
+        mark_grid(out, tank, to.angle(), d, 0);
+    }
+    for b in world.bullets.iter() {
+        if b.owner == tank.id {
+            continue;
+        }
+        let to = b.pos - tank.pos;
+        let d = to.len();
+        if d < 1.0 || d > GRID_BAND_EDGES[GRID_BANDS] {
+            continue;
+        }
+        if arena.ray(tank.pos, to * (1.0 / d), d) < d - 18.0 {
+            continue;
+        }
+        mark_grid(out, tank, to.angle(), d, 1);
+    }
+}
+
+/// Writes one perceived entity into the egocentric vision grid, keeping the
+/// strongest hit per cell so multiple contacts collapse into one signal.
+fn mark_grid(out: &mut [f32; INPUTS], tank: &Tank, world_angle: f32, dist: f32, channel: usize) {
+    let bearing = wrap_pi(world_angle - tank.body_ang);
+    let sector_w = std::f32::consts::TAU / GRID_SECTORS as f32;
+    let sector = (((bearing + std::f32::consts::PI) / sector_w).floor() as isize)
+        .clamp(0, GRID_SECTORS as isize - 1) as usize;
+    let mut band = GRID_BANDS - 1;
+    for b in 0..GRID_BANDS {
+        if dist < GRID_BAND_EDGES[b + 1] {
+            band = b;
+            break;
+        }
+    }
+    let lo = GRID_BAND_EDGES[band];
+    let hi = GRID_BAND_EDGES[band + 1];
+    let near = 1.0 - ((dist - lo) / (hi - lo)).clamp(0.0, 1.0);
+    let value = 0.25 + 0.75 * near;
+    let idx = GRID_BASE + (sector * GRID_BANDS + band) * GRID_CHANNELS + channel;
+    if value > out[idx] {
+        out[idx] = value;
+    }
 }
