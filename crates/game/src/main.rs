@@ -46,12 +46,22 @@ pub struct App {
     pub feed: Vec<FeedEntry>,
     pub banner: Option<Banner>,
     track_accum: f32,
+    skill_fx_accum: f32,
 }
 
 impl App {
     fn new(fonts: Fonts, sfx: Option<Sfx>, pack: BrainPack) -> Self {
         assert!(pack.brains.len() >= 8, "need 8 evolved brains");
-        assert!(pack.brains[0].is_valid(), "invalid brain weights");
+        assert!(
+            pack.brains[0].is_valid() && pack.meta.inputs == INPUTS && pack.meta.outputs == OUTPUTS,
+            "stale or invalid brain weights: expected {}->{}->{} but weights.json says {}->{}->{}; retrain and rebuild",
+            INPUTS,
+            HIDDEN,
+            OUTPUTS,
+            pack.meta.inputs,
+            pack.meta.hidden,
+            pack.meta.outputs
+        );
         let n = pack.brains.len().min(8);
         let brains = pack.brains[..n].to_vec();
         let mut world = World::new(0x51EE_D2025, 8, 8, 12);
@@ -76,6 +86,7 @@ impl App {
             feed: Vec::new(),
             banner: None,
             track_accum: 0.0,
+            skill_fx_accum: 0.0,
         }
     }
 
@@ -167,8 +178,16 @@ impl App {
             brains,
             hidden,
             outputs,
+            fx,
+            sfx,
+            skill_fx_accum,
             ..
         } = self;
+        *skill_fx_accum += TICK;
+        let emit_fx = *skill_fx_accum >= 0.1;
+        if emit_fx {
+            *skill_fx_accum = 0.0;
+        }
         for i in 0..world.tanks.len() {
             let brain = world.tanks[i].brain;
             let alive = world.tanks[i].alive;
@@ -186,6 +205,32 @@ impl App {
             world.observe_tank(i, &mut obs);
             brains[b].forward(&obs, &mut hidden[b], &mut outputs[b]);
             world.tanks[i].control = Control::from_outputs(&outputs[b]);
+        }
+        // Continuous skill side-FX (throttled): dash streaks, repair sparks,
+        // EMP-stun arcs on frozen turrets.
+        if emit_fx {
+            let center = Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5);
+            for t in world.tanks.iter() {
+                if !t.alive {
+                    continue;
+                }
+                let c = tank_color(t.id);
+                if t.skill_t[0] > 0.0 {
+                    fx.dash_streak(t.pos, t.body_ang, c);
+                }
+                if t.skill_t[2] > 0.0 {
+                    fx.repair_tick(t.pos + Vec2::new(0.0, -16.0));
+                }
+                if t.emp_t > 0.0 {
+                    fx.skill_ring(t.pos, Color::new(0.62, 0.75, 1.0, 0.8), 2);
+                    if let Some(sfx) = sfx.as_mut() {
+                        let v =
+                            (1.0 - center.dist(t.pos) / (tanksim::WORLD_W * 0.95)).clamp(0.14, 1.0)
+                                * 0.12;
+                        sfx.play(SfxKind::Ui, v);
+                    }
+                }
+            }
         }
         world.step(TICK);
     }
@@ -274,6 +319,49 @@ impl App {
                     );
                     self.fx.shield(pos);
                     let _ = tank;
+                }
+                Event::Skill { tank, kind } => {
+                    let c = tank_color(tank);
+                    let pos = self.world.tanks[tank].pos;
+                    match kind {
+                        0 => {
+                            self.fx.dash_streak(pos, self.world.tanks[tank].body_ang, c);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "DASH", Color::new(1.0, 0.92, 0.5, 1.0), 9.0);
+                            if let Some(sfx) = &mut self.sfx {
+                                sfx.play(SfxKind::Shot, 0.25);
+                            }
+                        }
+                        1 => {
+                            self.fx.skill_ring(pos, Color::new(0.42, 1.0, 0.66, 1.0), 12);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "SHIELD", Color::new(0.42, 1.0, 0.66, 1.0), 9.0);
+                            if let Some(sfx) = &mut self.sfx {
+                                sfx.play(SfxKind::Shield, 0.5);
+                            }
+                        }
+                        2 => {
+                            self.fx.skill_ring(pos, col(C_GREEN, 1.0), 10);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "REPAIR", col(C_GREEN, 1.0), 9.0);
+                            if let Some(sfx) = &mut self.sfx {
+                                sfx.play(SfxKind::Spawn, 0.4);
+                            }
+                        }
+                        3 => {
+                            self.fx.smoke_pop(pos);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "SMOKE", Color::new(0.75, 0.8, 0.9, 1.0), 9.0);
+                            if let Some(sfx) = &mut self.sfx {
+                                sfx.play(SfxKind::Brick, 0.35);
+                            }
+                        }
+                        4 => {
+                            self.fx.skill_ring(pos, col(C_ORANGE, 1.0), 26);
+                            self.fx.add_shake(3.0);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "EMP", col(C_ORANGE, 1.0), 9.5);
+                            if let Some(sfx) = &mut self.sfx {
+                                sfx.play(SfxKind::Boom, 0.3);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 Event::BrickHit { pos } => {
                     self.fx.brick(pos, false);

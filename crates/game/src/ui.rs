@@ -437,10 +437,10 @@ fn draw_card(app: &App, p: &Painter, i: usize, max_kills: u32) {
         col(C_DIM, if alive { 0.8 } else { 0.35 }),
     );
 
-    // health + reload
+    // health + reload + skill readiness
     let hx = r.x + 12.0;
     let hw = r.w - 24.0;
-    let frac = (t.hp / 100.0).clamp(0.0, 1.0);
+    let frac = (t.hp / tanksim::TANK_HP).clamp(0.0, 1.0);
     p.rect(hx, r.y + 30.0, hw, 4.4, Color::new(0.0, 0.0, 0.0, 0.55));
     p.rect(
         hx,
@@ -461,24 +461,54 @@ fn draw_card(app: &App, p: &Painter, i: usize, max_kills: u32) {
         1.4,
         Color::new(c.r, c.g, c.b, if alive { 0.45 } else { 0.18 }),
     );
+    // skill cooldown micro-bars (dash/shield/repair/smoke/emp)
+    {
+        let pip_w = (hw - 4.0 * 2.0) / 5.0;
+        for k in 0..5 {
+            let px = hx + k as f32 * (pip_w + 2.0);
+            let sready = t.skill_ready(k);
+            let base = Color::new(0.0, 0.0, 0.0, 0.5);
+            p.rect(px, r.y + 39.5, pip_w, 1.4, base);
+            let pip_col = [
+                Color::new(1.0, 0.92, 0.5, 1.0),
+                Color::new(0.42, 1.0, 0.66, 1.0),
+                Color::new(0.42, 1.0, 0.66, 1.0),
+                Color::new(0.75, 0.8, 0.9, 1.0),
+                Color::new(1.0, 0.68, 0.3, 1.0),
+            ][k];
+            p.rect(
+                px,
+                r.y + 39.5,
+                pip_w * sready,
+                1.4,
+                Color::new(
+                    pip_col.r * (0.4 + 0.6 * sready),
+                    pip_col.g * (0.4 + 0.6 * sready),
+                    pip_col.b * (0.4 + 0.6 * sready),
+                    if alive { 0.75 } else { 0.25 },
+                ),
+            );
+        }
+    }
 
     // policy outputs
-    let labels = ["THR", "STR", "TUR", "FIR"];
-    let col_w = (hw - 9.0) / 4.0;
+    let labels = ["THR", "STR", "TUR", "FIR", "DSH", "SHD", "REP", "SMK", "EMP"];
+    let col_w = (hw - 8.0 * 1.5) / 9.0;
     for k in 0..OUTPUTS {
-        let x = hx + k as f32 * (col_w + 3.0);
+        let x = hx + k as f32 * (col_w + 1.5);
         p.text(
             &app.fonts.mono,
             labels[k],
             x,
-            r.y + 43.0,
-            7.5,
+            r.y + 43.5,
+            6.5,
             col(C_DIM, 0.75),
         );
         let bar_y = r.y + 54.0;
         p.rect(x, bar_y, col_w, 3.4, Color::new(0.0, 0.0, 0.0, 0.5));
         let v = app.outputs[i][k].clamp(-1.0, 1.0);
-        if k == 3 {
+        if k >= 3 {
+            // boolean heads (fire + five skills): fill right from centre
             let vv = ((v + 1.0) * 0.5).clamp(0.0, 1.0);
             p.rect(x, bar_y, col_w * vv, 3.4, Color::new(c.r, c.g, c.b, 0.85));
         } else {

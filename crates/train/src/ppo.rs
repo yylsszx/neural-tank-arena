@@ -19,6 +19,8 @@ const SCRIPTED_OPPONENTS: usize = 2;
 const TANKS: usize = AGENTS + SCRIPTED_OPPONENTS;
 const LEAGUE_OPPONENTS: usize = TANKS - 1 - SCRIPTED_OPPONENTS;
 const FIRE_SCALE: f32 = 3.0;
+const SKILL_SCALE: f32 = 2.0;
+const SKILL_HEADS: usize = OUTPUTS - 4;
 const VH: usize = 48;
 const GAMMA: f32 = 0.992;
 const LAMBDA: f32 = 0.95;
@@ -52,6 +54,8 @@ struct Action {
     cont: [f32; 3],
     raw: [f32; 3],
     fire: bool,
+    /// Skill trigger decisions sampled from the five skill heads.
+    skills: [bool; SKILL_HEADS],
     logp: f32,
 }
 
@@ -72,6 +76,8 @@ struct Snap {
     dmg_taken: f32,
     shots: u32,
     hits: u32,
+    hp: f32,
+    skill_uses: [u32; 5],
     alive: bool,
 }
 
@@ -80,6 +86,7 @@ struct Batch {
     cont: Vec<[f32; 3]>,
     raw: Vec<[f32; 3]>,
     fire: Vec<bool>,
+    skills: Vec<[bool; SKILL_HEADS]>,
     old_logp: Vec<f32>,
     adv: Vec<f32>,
     ret: Vec<f32>,
@@ -99,6 +106,7 @@ struct EvalStats {
     threat_steps: f32,
     dodge_steps: f32,
     evades: f32,
+    skill_uses: [f32; 5],
 }
 
 pub struct Config {
@@ -173,6 +181,11 @@ impl Policy {
         let p = sigmoid(FIRE_SCALE * out[3]);
         act.fire = rng.next_f32() < p;
         logp += if act.fire { p.ln() } else { (1.0 - p).ln() };
+        for k in 0..SKILL_HEADS {
+            let ps = sigmoid(SKILL_SCALE * out[4 + k]).clamp(1e-4, 1.0 - 1e-4);
+            act.skills[k] = rng.next_f32() < ps;
+            logp += if act.skills[k] { ps.ln() } else { (1.0 - ps).ln() };
+        }
         act.logp = logp;
         act
     }
@@ -190,6 +203,10 @@ impl Policy {
         }
         let p = sigmoid(FIRE_SCALE * out[3]).clamp(1e-6, 1.0 - 1e-6);
         logp += if act.fire { p.ln() } else { (1.0 - p).ln() };
+        for k in 0..SKILL_HEADS {
+            let ps = sigmoid(SKILL_SCALE * out[4 + k]).clamp(1e-6, 1.0 - 1e-6);
+            logp += if act.skills[k] { ps.ln() } else { (1.0 - ps).ln() };
+        }
         logp
     }
 
@@ -197,12 +214,7 @@ impl Policy {
         let mut hidden = [0.0f32; HIDDEN];
         let mut out = [0.0f32; OUTPUTS];
         self.brain.forward(obs, &mut hidden, &mut out);
-        Control {
-            throttle: out[0].clamp(-1.0, 1.0),
-            steer: out[1].clamp(-1.0, 1.0),
-            turret: out[2].clamp(-1.0, 1.0),
-            fire: out[3] > 0.35,
-        }
+        Control::from_outputs(&out)
     }
 }
 
@@ -249,6 +261,10 @@ pub fn run(cfg: &Config) {
     for _ in 0..AGENTS {
         critics.push(Critic::new(&mut rng));
     }
+    // Adam state persists across iterations instead of being rebuilt every
+    // call (momentum and variance estimates survive between updates).
+    let mut opts_p: Vec<PolicyOpt> = (0..AGENTS).map(|_| PolicyOpt::new()).collect();
+    let mut opts_v: Vec<CriticOpt> = (0..AGENTS).map(|_| CriticOpt::new()).collect();
     if loaded > 0 {
         println!(
             "resumed {loaded} policies from {}",
@@ -276,14 +292,19 @@ pub fn run(cfg: &Config) {
         }
         let games = stats.games.max(1.0);
         println!(
-            "initial score {:.1} | k {:.1} d {:.1} dmg {:.0} dist {:.0} dodge {:.0}% ev {:.1}",
+            "initial score {:.1} | k {:.1} d {:.1} dmg {:.0} dist {:.0} dodge {:.0}% ev {:.1} sk {:.1}/{:.1}/{:.1}/{:.1}/{:.1}",
             score,
             stats.kills / games,
             stats.deaths / games,
             stats.dmg_dealt / games,
             stats.distance_sum / stats.distance_n.max(1.0),
             dodge_pct(&stats),
-            stats.evades / games
+            stats.evades / games,
+            stats.skill_uses[0] / games,
+            stats.skill_uses[1] / games,
+            stats.skill_uses[2] / games,
+            stats.skill_uses[3] / games,
+            stats.skill_uses[4] / games
         );
     }
 
@@ -323,6 +344,8 @@ pub fn run(cfg: &Config) {
             train_policy(
                 &mut policies[i],
                 &mut critics[i],
+                &mut opts_p[i],
+                &mut opts_v[i],
                 &batch,
                 iter as u64 + i as u64,
             );
@@ -348,7 +371,7 @@ pub fn run(cfg: &Config) {
                 0.0
             };
             println!(
-                "iter {:>4}/{} | score {:>8.1} | k {:>4.1} d {:>4.1} dmg {:>6.0} taken {:>5.0} acc {:.0}% dist {:.0} dodge {:.0}% ev {:.1} | {:.1}s",
+                "iter {:>4}/{} | score {:>8.1} | k {:>4.1} d {:>4.1} dmg {:>6.0} taken {:>5.0} acc {:.0}% dist {:.0} dodge {:.0}% ev {:.1} sk {:.1}/{:.1}/{:.1}/{:.1}/{:.1} | {:.1}s",
                 iter,
                 cfg.iters,
                 score,
@@ -360,6 +383,11 @@ pub fn run(cfg: &Config) {
                 mean_dist,
                 dodge_pct(&stats),
                 stats.evades / games,
+                stats.skill_uses[0] / games,
+                stats.skill_uses[1] / games,
+                stats.skill_uses[2] / games,
+                stats.skill_uses[3] / games,
+                stats.skill_uses[4] / games,
                 t0.elapsed().as_secs_f32()
             );
             history.push(serde_json::json!({
@@ -450,6 +478,8 @@ fn collect_focal(
             dmg_taken: focal.dmg_taken,
             shots: focal.shots,
             hits: focal.hits,
+            hp: focal.hp,
+            skill_uses: focal.skill_uses,
             alive: focal.alive,
         };
         let mut act = Action::default();
@@ -463,6 +493,7 @@ fn collect_focal(
                 steer: act.cont[1],
                 turret: act.cont[2],
                 fire: act.fire,
+                skills: act.skills,
             };
         } else {
             world.tanks[0].control = Control::IDLE;
@@ -503,6 +534,54 @@ fn collect_focal(
                     .filter(|e| matches!(e, Event::Evade { tank: 0, .. }))
                     .count();
                 reward += 0.2 * ev as f32;
+
+                // --- neural skill shaping ---
+                // Repair: credit actual healing (it only heals, never overheals).
+                let heal = (after.hp - before.hp).max(0.0);
+                reward += 0.05 * heal;
+                // Energy shield: credit damage actually soaked this step.
+                let dmg_in = (after.dmg_taken - before.dmg_taken).max(0.0);
+                if after.skill_t[1] > 0.0 && dmg_in > 0.0 {
+                    reward += 0.04 * dmg_in;
+                }
+                // Dash while a shell is about to land: bonus per threat step.
+                let (threat, _dodging) = dodge_probe(&world, after);
+                if after.skill_t[0] > 0.0 && threat {
+                    reward += 0.02;
+                }
+                // One-time activation shaping.
+                for k in 0..5 {
+                    if after.skill_uses[k] > before.skill_uses[k] {
+                        // Mild cost so skills are spent, not ritual-spammed.
+                        reward -= 0.02;
+                        match k {
+                            2 => {
+                                // Repair at high health is a waste, when hurt it is smart.
+                                if before.hp < 90.0 {
+                                    reward += 0.05;
+                                } else {
+                                    reward -= 0.03;
+                                }
+                            }
+                            3 => {
+                                // Smoke popped under an inbound threat.
+                                if threat {
+                                    reward += 0.05;
+                                }
+                            }
+                            4 => {
+                                // EMP: credit how many enemies actually got frozen.
+                                let n = world
+                                    .tanks
+                                    .iter()
+                                    .filter(|t| t.id != 0 && t.alive && t.emp_t > 0.0)
+                                    .count();
+                                reward += 0.06 * n as f32;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             }
             batch.push(Step {
                 obs,
@@ -589,6 +668,7 @@ fn build_batch(steps: &[Step]) -> Batch {
         cont: Vec::with_capacity(steps.len()),
         raw: Vec::with_capacity(steps.len()),
         fire: Vec::with_capacity(steps.len()),
+        skills: Vec::with_capacity(steps.len()),
         old_logp: Vec::with_capacity(steps.len()),
         adv: vec![0.0; steps.len()],
         ret: vec![0.0; steps.len()],
@@ -598,6 +678,7 @@ fn build_batch(steps: &[Step]) -> Batch {
         b.cont.push(s.act.cont);
         b.raw.push(s.act.raw);
         b.fire.push(s.act.fire);
+        b.skills.push(s.act.skills);
         b.old_logp.push(s.act.logp);
     }
     for i in (0..steps.len()).rev() {
@@ -767,7 +848,14 @@ impl CriticOpt {
     }
 }
 
-fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u64) {
+fn train_policy(
+    policy: &mut Policy,
+    critic: &mut Critic,
+    opt_p: &mut PolicyOpt,
+    opt_v: &mut CriticOpt,
+    batch: &Batch,
+    seed: u64,
+) {
     if batch.obs.is_empty() {
         return;
     }
@@ -776,8 +864,6 @@ fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u
     let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9) ^ 0xABCD_EF01);
     let mut pg = Grads::new();
     let mut cg = CriticGrads::new();
-    let mut opt_p = PolicyOpt::new();
-    let mut opt_v = CriticOpt::new();
 
     for _epoch in 0..EPOCHS {
         rng.shuffle(&mut order);
@@ -790,6 +876,7 @@ fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u
                     cont: batch.cont[idx],
                     raw: batch.raw[idx],
                     fire: batch.fire[idx],
+                    skills: batch.skills[idx],
                     logp: 0.0,
                 };
                 let adv = batch.adv[idx];
@@ -815,6 +902,13 @@ fn train_policy(policy: &mut Policy, critic: &mut Critic, batch: &Batch, seed: u
                 let z = FIRE_SCALE * out[3];
                 dout[3] = dlogp * FIRE_SCALE * (fire - p)
                     - ENT_COEF * (FIRE_SCALE * p * (1.0 - p) * (-z));
+                for k in 0..SKILL_HEADS {
+                    let ps = sigmoid(SKILL_SCALE * out[4 + k]);
+                    let used = if act.skills[k] { 1.0 } else { 0.0 };
+                    let zk = SKILL_SCALE * out[4 + k];
+                    dout[4 + k] = dlogp * SKILL_SCALE * (used - ps)
+                        - ENT_COEF * (SKILL_SCALE * ps * (1.0 - ps) * (-zk));
+                }
 
                 backprop_brain(&policy.brain, obs, &h, &out, &dout, &mut pg);
 
@@ -1040,6 +1134,9 @@ fn evaluate_vs(
             stats.dmg_dealt += t.dmg_dealt;
             stats.dmg_taken += t.dmg_taken;
             stats.evades += t.evades as f32;
+            for k in 0..5 {
+                stats.skill_uses[k] += t.skill_uses[k] as f32;
+            }
             stats.games += 1.0;
         }
     }
@@ -1058,7 +1155,7 @@ fn save_pack(policies: &[Policy], fitness: &[f32], iterations: u32, score: f32, 
     });
     let pack = BrainPack {
         meta: BrainMeta {
-            version: 2,
+            version: 3,
             generations: iterations,
             population: policies.len(),
             params: tanksim::PARAMS,
@@ -1066,7 +1163,7 @@ fn save_pack(policies: &[Policy], fitness: &[f32], iterations: u32, score: f32, 
             hidden: HIDDEN,
             outputs: OUTPUTS,
             note: format!(
-                "League PPO self-play, {iterations} iterations, 8 independent policies, behavior-clone warm start, shaped evasion/distance rewards. Mean eval score {score:.1}."
+                "League PPO v3: tiered cone vision (70/140 deg, occlusion), 5 neural skills (dash/shield/repair/smoke/EMP), rebalanced TTK. {iterations} iterations, 8 independent policies, behavior-clone warm start, shaped evasion/skill rewards. Mean eval score {score:.1}."
             ),
         },
         fitness: order.iter().map(|i| fitness[*i]).collect(),
@@ -1118,6 +1215,8 @@ fn behavior_clone(rng: &mut Rng) -> Brain {
                 if world.tanks[i].alive {
                     world.observe_tank(i, &mut obs);
                     let c = scripted_control(&world, i);
+                    // Skill heads are imitated as "off": the scripted teacher
+                    // never uses them, so PPO discovers skill usage on its own.
                     data.push((
                         obs,
                         [
@@ -1125,6 +1224,11 @@ fn behavior_clone(rng: &mut Rng) -> Brain {
                             c.steer,
                             c.turret,
                             if c.fire { 0.9 } else { -0.9 },
+                            -0.9,
+                            -0.9,
+                            -0.9,
+                            -0.9,
+                            -0.9,
                         ],
                     ));
                 }

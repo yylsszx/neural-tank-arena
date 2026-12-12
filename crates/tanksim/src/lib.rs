@@ -12,11 +12,15 @@ pub use baseline::scripted_control;
 pub use math::{wrap_pi, Vec2};
 pub use nn::{Brain, BrainMeta, BrainPack, HIDDEN, INPUTS, OUTPUTS, PARAMS};
 pub use rng::{mix64, Rng};
+pub use sensors::{enemy_sight, Sight, BULLET_TTI, BULLET_VIEW, FOVEA_HALF, PERIPH_HALF, VIEW_RANGE};
 pub use tank::{
-    Control, Tank, ACCEL, BULLET_DAMAGE, BULLET_LIFE, BULLET_SPEED, FIRE_COOLDOWN, MAX_SPEED,
-    RESPAWN_DELAY, SPAWN_SHIELD, TANK_HP, TANK_RADIUS, TURN_RATE, TURRET_RATE,
+    Control, Tank, ACCEL, BULLET_DAMAGE, BULLET_LIFE, BULLET_SPEED, DASH_BOOST, DASH_CD,
+    DASH_TIME, EMP_CD, EMP_RADIUS, EMP_TIME, FIRE_COOLDOWN, MAX_SPEED, REPAIR_AMOUNT, REPAIR_CD,
+    REPAIR_TIME, RESPAWN_DELAY, SHIELD_CD, SHIELD_DAMP, SHIELD_TIME, SKILL_COUNT, SKILL_TRIGGER,
+    SMOKE_CD, SMOKE_LIFE, SMOKE_RADIUS, SPAWN_SHIELD, TANK_HP, TANK_RADIUS, TURN_RATE,
+    TURRET_RATE,
 };
-pub use world::{Bullet, Event, RoundEndReason, RoundResult, World, ROUND_LENGTH};
+pub use world::{Bullet, Event, RoundEndReason, RoundResult, SmokeCloud, World, ROUND_LENGTH};
 
 /// Simulation tick used by the game.
 pub const TICK: f32 = 1.0 / 60.0;

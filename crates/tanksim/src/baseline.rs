@@ -1,12 +1,16 @@
 use crate::arena::{WORLD_H, WORLD_W};
 use crate::math::{wrap_pi, Vec2};
-use crate::tank::{Control, Tank, BULLET_SPEED, FIRE_COOLDOWN, MAX_SPEED};
+use crate::sensors::{enemy_sight, Sight, BULLET_VIEW};
+use crate::tank::{Control, Tank, BULLET_SPEED, FIRE_COOLDOWN, MAX_SPEED, SKILL_COUNT};
 use crate::world::World;
 
 /// A hand-coded tactical sparring partner used only while training. It aims
 /// with lead, holds a preferred engagement band, circle-strafes, breaks
 /// perpendicular to incoming shells, uses walls for clearance and retreats
-/// when badly damaged. The shipped game contains only neural tanks.
+/// when badly damaged. Like the neural policy it only reacts to enemies it
+/// can actually see (turret cone + occlusion) and shells that are perceived
+/// within the cone, and it demonstrates a simple scan-and-regroup behaviour
+/// while no enemy is visible. The shipped game contains only neural tanks.
 pub fn scripted_control(world: &World, id: usize) -> Control {
     let tank: &Tank = &world.tanks[id];
     if !tank.alive {
@@ -19,6 +23,9 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
         if i == id || !other.alive {
             continue;
         }
+        if enemy_sight(world, tank, other) == Sight::Blind {
+            continue;
+        }
         let d = (other.pos - tank.pos).len();
         if d < nearest_d {
             nearest_d = d;
@@ -26,11 +33,22 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
         }
     }
     let Some(eid) = nearest else {
+        // Nothing visible: scan with hull and turret while drifting towards
+        // the arena centre so contacts get re-acquired quickly.
+        let center = Vec2::new(WORLD_W * 0.5, WORLD_H * 0.5);
+        let to_c = center - tank.pos;
+        let want = wrap_pi(to_c.angle() + (id as f32 * 0.6).sin() * 0.35);
+        let err = wrap_pi(want - tank.body_ang);
+        let steer = (err * 2.2).clamp(-1.0, 1.0);
+        let turret = 0.85;
+        let fwd = arena.ray(tank.pos, Vec2::from_angle(tank.body_ang), 200.0);
+        let throttle = if fwd < 70.0 { -0.45 } else { 0.55 };
         return Control {
-            throttle: 0.0,
-            steer: 0.45,
-            turret: 0.3,
+            throttle,
+            steer,
+            turret,
             fire: false,
+            skills: [false; SKILL_COUNT],
         };
     };
     let enemy = &world.tanks[eid];
@@ -164,11 +182,13 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
         steer: steer.clamp(-1.0, 1.0),
         turret,
         fire,
+        skills: [false; SKILL_COUNT],
     }
 }
 
 /// Returns (time-to-impact, signed lateral miss distance, bullet direction,
-/// distance) for the most urgent inbound shell.
+/// distance) for the most urgent *perceived* inbound shell. Perception uses
+/// the same cone + occlusion rules as the policy's sensors.
 fn nearest_threat(world: &World, tank: &Tank) -> Option<(f32, f32, Vec2, f32)> {
     let mut best: Option<(f32, f32, Vec2, f32)> = None;
     for b in world.bullets.iter() {
@@ -177,7 +197,14 @@ fn nearest_threat(world: &World, tank: &Tank) -> Option<(f32, f32, Vec2, f32)> {
         }
         let to_tank = tank.pos - b.pos;
         let dist = to_tank.len();
-        if dist > 500.0 || dist < 1.0 {
+        if dist > BULLET_VIEW || dist < 1.0 {
+            continue;
+        }
+        let bearing = wrap_pi(to_tank.angle() - tank.turret_ang).abs();
+        if bearing > crate::sensors::PERIPH_HALF {
+            continue;
+        }
+        if world.los_blocked(b.pos, tank.pos) {
             continue;
         }
         let speed = b.vel.len().max(1.0);

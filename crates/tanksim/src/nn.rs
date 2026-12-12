@@ -1,13 +1,14 @@
 use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
 
-pub const INPUTS: usize = 52;
+pub const INPUTS: usize = 68;
 pub const HIDDEN: usize = 96;
-pub const OUTPUTS: usize = 4;
+pub const OUTPUTS: usize = 9;
 pub const PARAMS: usize = INPUTS * HIDDEN + HIDDEN + HIDDEN * OUTPUTS + OUTPUTS;
 
-/// A deliberately tiny fully-connected policy network: 37 -> 40 -> 4.
-/// One instance drives exactly one tank.
+/// A deliberately tiny fully-connected policy network: 68 -> 96 -> 9.
+/// One instance drives exactly one tank. Outputs are throttle, steer, turret,
+/// fire plus one gate per combat skill (dash/shield/repair/smoke/EMP).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Brain {
     pub w1: Vec<f32>,

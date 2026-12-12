@@ -327,6 +327,81 @@ impl Fx {
         });
     }
 
+    /// Big expanding ring for skill activations (EMP burst, shield up).
+    pub fn skill_ring(&mut self, pos: Vec2, color: Color, sparks: usize) {
+        self.particles.push(Particle {
+            pos,
+            vel: Vec2::ZERO,
+            life: 0.55,
+            max_life: 0.55,
+            size: 7.0,
+            color: fade(color, 0.65),
+            kind: Kind::Ring,
+            drag: 0.0,
+            rot: 0.0,
+            spin: 0.0,
+        });
+        for _ in 0..sparks {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            self.spark_rng(pos, Vec2::from_angle(a), color, 60.0, 260.0, 0.3);
+        }
+    }
+
+    /// Smoke screen pop: a dense puff cluster where the cloud forms.
+    pub fn smoke_pop(&mut self, pos: Vec2) {
+        for _ in 0..18 {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            let r = self.rng.range(6.0, 40.0);
+            let at = pos + Vec2::from_angle(a) * r;
+            self.particles.push(Particle {
+                pos: at,
+                vel: Vec2::from_angle(a) * self.rng.range(12.0, 42.0),
+                life: self.rng.range(0.7, 1.3),
+                max_life: 1.3,
+                size: self.rng.range(8.0, 16.0),
+                color: Color::new(0.62, 0.66, 0.72, 0.55),
+                kind: Kind::Smoke,
+                drag: 1.6,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
+    }
+
+    /// Rising green cross sparks while field repair is channelling.
+    pub fn repair_tick(&mut self, pos: Vec2) {
+        for _ in 0..4 {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            let r = self.rng.range(0.0, 14.0);
+            let at = pos + Vec2::from_angle(a) * r;
+            self.spark_rng(
+                at,
+                Vec2::new(0.0, -1.0),
+                col(crate::theme::C_GREEN, 0.95),
+                20.0,
+                60.0,
+                0.35,
+            );
+        }
+    }
+
+    /// Dash burst: speed streaks behind the hull.
+    pub fn dash_streak(&mut self, pos: Vec2, ang: f32, color: Color) {
+        let back = Vec2::from_angle(ang + std::f32::consts::PI);
+        for k in 0..3 {
+            let off = (k as f32 - 1.0) * 7.0;
+            let perp = Vec2::from_angle(ang + std::f32::consts::PI * 0.5) * off;
+            self.spark_rng(
+                pos + back * 14.0 + perp,
+                back,
+                fade(color, 0.8),
+                120.0,
+                240.0,
+                0.22,
+            );
+        }
+    }
+
     pub fn float(&mut self, pos: Vec2, text: &str, color: Color, size: f32) {
         self.floaters.push(Floater {
             pos,

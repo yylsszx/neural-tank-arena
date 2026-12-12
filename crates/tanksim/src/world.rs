@@ -4,7 +4,6 @@ use crate::rng::{mix64, Rng};
 use crate::sensors;
 use crate::tank::*;
 use std::f32::consts::TAU;
-
 pub const DEFAULT_TARGET_KILLS: u32 = 12;
 pub const ROUND_LENGTH: f32 = 150.0;
 
@@ -48,6 +47,12 @@ pub enum Event {
         tank: usize,
         pos: Vec2,
     },
+    /// A tank activated one of its five neural skills.
+    /// kind: 0 dash, 1 shield, 2 repair, 3 smoke, 4 EMP.
+    Skill {
+        tank: usize,
+        kind: u8,
+    },
     BrickHit {
         pos: Vec2,
     },
@@ -77,10 +82,18 @@ pub struct Bullet {
     pub evaded: [bool; 16],
 }
 
+/// A smoke cloud that blocks line of sight in both directions while alive.
+#[derive(Clone, Debug)]
+pub struct SmokeCloud {
+    pub pos: Vec2,
+    pub t: f32,
+}
+
 pub struct World {
     pub arena: Arena,
     pub tanks: Vec<Tank>,
     pub bullets: Vec<Bullet>,
+    pub smokes: Vec<SmokeCloud>,
     pub events: Vec<Event>,
     pub time: f32,
     pub round: u32,
@@ -135,12 +148,17 @@ impl World {
                 spawn_index,
                 alive_time: 0.0,
                 color_index: i,
+                skill_cd: [0.0; SKILL_COUNT],
+                skill_t: [0.0; SKILL_COUNT],
+                emp_t: 0.0,
+                skill_uses: [0; SKILL_COUNT],
             });
         }
         let mut world = Self {
             arena,
             tanks,
             bullets: Vec::with_capacity(64),
+            smokes: Vec::with_capacity(16),
             events: Vec::with_capacity(128),
             time: 0.0,
             round: 1,
@@ -175,6 +193,33 @@ impl World {
         sensors::observe(self, &self.tanks[idx], out);
     }
 
+    /// True when a wall or smoke cloud blocks the sight line between two points.
+    pub fn los_blocked(&self, from: Vec2, to: Vec2) -> bool {
+        let delta = to - from;
+        let dist = delta.len();
+        if dist < 1.0 {
+            return false;
+        }
+        let dir = delta * (1.0 / dist);
+        if self.arena.ray(from, dir, dist) < dist - 2.0 {
+            return true;
+        }
+        if !self.smokes.is_empty() {
+            let step = 26.0;
+            let mut t = step;
+            while t < dist {
+                let p = from + dir * t;
+                for s in self.smokes.iter() {
+                    if (p - s.pos).len() < SMOKE_RADIUS {
+                        return true;
+                    }
+                }
+                t += step;
+            }
+        }
+        false
+    }
+
     pub fn step(&mut self, dt: f32) {
         if let Some(_res) = self.round_over {
             self.round_cooldown -= dt;
@@ -189,6 +234,76 @@ impl World {
 
         self.time += dt;
         self.round_time -= dt;
+
+        // Skill timers, activation and repair ticks.
+        let mut activated: Vec<(usize, usize)> = Vec::with_capacity(8);
+        for i in 0..self.tanks.len() {
+            let t = &mut self.tanks[i];
+            for k in 0..SKILL_COUNT {
+                if t.skill_cd[k] > 0.0 {
+                    t.skill_cd[k] = (t.skill_cd[k] - dt).max(0.0);
+                }
+                if t.skill_t[k] > 0.0 {
+                    t.skill_t[k] = (t.skill_t[k] - dt).max(0.0);
+                }
+            }
+            if t.emp_t > 0.0 {
+                t.emp_t = (t.emp_t - dt).max(0.0);
+            }
+            if !t.alive {
+                continue;
+            }
+            if t.skill_t[2] > 0.0 {
+                t.hp = (t.hp + REPAIR_AMOUNT * dt / REPAIR_TIME).min(TANK_HP);
+            }
+            let ctrl = t.control;
+            for k in 0..SKILL_COUNT {
+                if ctrl.skills[k] && t.skill_cd[k] <= 0.0 {
+                    t.skill_cd[k] = SKILL_CD[k];
+                    t.skill_t[k] = SKILL_TIME[k];
+                    t.skill_uses[k] += 1;
+                    activated.push((i, k));
+                }
+            }
+        }
+        for &(tank_i, kind) in activated.iter() {
+            self.events.push(Event::Skill {
+                tank: tank_i,
+                kind: kind as u8,
+            });
+        }
+        // Smoke clouds are spawned at the caster position on activation.
+        for &(tank_i, kind) in activated.iter() {
+            if kind == 3 {
+                self.smokes.push(SmokeCloud {
+                    pos: self.tanks[tank_i].pos,
+                    t: SMOKE_LIFE,
+                });
+            }
+        }
+        // EMP bursts freeze turrets and firing of enemies within the radius.
+        for &(tank_i, kind) in activated.iter() {
+            if kind == 4 {
+                let (px, py) = (self.tanks[tank_i].pos.x, self.tanks[tank_i].pos.y);
+                for j in 0..self.tanks.len() {
+                    if j == tank_i || !self.tanks[j].alive {
+                        continue;
+                    }
+                    let dx = self.tanks[j].pos.x - px;
+                    let dy = self.tanks[j].pos.y - py;
+                    if (dx * dx + dy * dy) <= EMP_RADIUS * EMP_RADIUS {
+                        self.tanks[j].emp_t = EMP_TIME;
+                    }
+                }
+            }
+        }
+        // Smoke clouds dissipate.
+        if !self.smokes.is_empty() {
+            for s in self.smokes.iter_mut() {
+                s.t = (s.t - dt).max(0.0);
+            }
+            self.smokes.retain(|s| s.t > 0.0);
+        }
 
         let mut respawn_queue = [false; 16];
         for i in 0..self.tanks.len() {
@@ -213,11 +328,12 @@ impl World {
             let control = t.control;
             let throttle = control.throttle.clamp(-1.0, 1.0);
             let steer = control.steer.clamp(-1.0, 1.0);
-            let turret = control.turret.clamp(-1.0, 1.0);
+            let turret = if t.emp_t > 0.0 { 0.0 } else { control.turret.clamp(-1.0, 1.0) };
 
             let dir = Vec2::from_angle(t.body_ang);
             let fwd = t.vel.dot(dir);
-            let target_speed = throttle * MAX_SPEED;
+            let boost = if t.skill_t[0] > 0.0 { DASH_BOOST } else { 1.0 };
+            let target_speed = throttle * MAX_SPEED * boost;
             let rate = if throttle.abs() > 0.08 { ACCEL } else { BRAKE };
             let fwd = approach_f32(fwd, target_speed, rate * dt);
             let lateral = t.vel - dir * t.vel.dot(dir);
@@ -256,7 +372,7 @@ impl World {
         // Firing is handled after movement so shots leave from the final pose.
         for i in 0..self.tanks.len() {
             let t = &mut self.tanks[i];
-            if !t.alive || !t.control.fire || t.cooldown > 0.0 {
+            if !t.alive || !t.control.fire || t.cooldown > 0.0 || t.emp_t > 0.0 {
                 continue;
             }
             let dir = Vec2::from_angle(t.turret_ang);
@@ -411,11 +527,17 @@ impl World {
                     }
                 }
                 if let Some(ti) = victim {
-                    let shielded = self.tanks[ti].shield > 0.0;
-                    if shielded {
+                    let spawn_shielded = self.tanks[ti].shield > 0.0;
+                    if spawn_shielded {
                         self.events.push(Event::Shield { pos });
                     } else {
-                        let dmg = BULLET_DAMAGE.min(self.tanks[ti].hp);
+                        // Active energy shield soaks 65% of the damage.
+                        let raw = if self.tanks[ti].skill_t[1] > 0.0 {
+                            BULLET_DAMAGE * SHIELD_DAMP
+                        } else {
+                            BULLET_DAMAGE
+                        };
+                        let dmg = raw.min(self.tanks[ti].hp);
                         self.tanks[ti].hp -= dmg;
                         self.tanks[ti].dmg_taken += dmg;
                         self.tanks[owner].hits += 1;
@@ -492,6 +614,9 @@ impl World {
         t.turret_ang = (Vec2::new(WORLD_W * 0.5, WORLD_H * 0.5) - pos).angle();
         t.body_ang = t.turret_ang;
         t.spawn_index = 0;
+        t.skill_cd = [0.0; SKILL_COUNT];
+        t.skill_t = [0.0; SKILL_COUNT];
+        t.emp_t = 0.0;
     }
 
     fn finish_round(&mut self, winner: Option<usize>, reason: RoundEndReason) {
@@ -505,6 +630,7 @@ impl World {
             t.control = Control::IDLE;
         }
         self.bullets.clear();
+        self.smokes.clear();
         self.events.push(Event::RoundEnd { winner });
     }
 
@@ -513,6 +639,7 @@ impl World {
         self.map_seed = mix64(self.map_seed ^ (self.round as u64).wrapping_mul(0x9E37_79B9));
         self.arena = Arena::generate(self.map_seed);
         self.rng = Rng::new(self.seed ^ self.round as u64);
+        self.smokes.clear();
         let spawns = spawn_points();
         let mut order: Vec<usize> = (0..spawns.len()).collect();
         self.rng.shuffle(&mut order);

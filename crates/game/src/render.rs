@@ -93,6 +93,27 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
     // tread marks
     app.fx.draw_tracks(p, v);
 
+    // smoke screens (block line of sight both ways)
+    for s in app.world.smokes.iter() {
+        let f = (s.t / tanksim::SMOKE_LIFE).clamp(0.0, 1.0);
+        let (x, y) = v.pt(s.pos);
+        let r = tanksim::SMOKE_RADIUS * v.scale;
+        let wob = 6.0 * v.scale;
+        for k in 0..3 {
+            let phase = app.clock * 0.7 + k as f32 * 2.1;
+            let ox = (phase.sin() * wob * 0.5) * (3 - k) as f32;
+            let oy = (phase.cos() * wob * 0.4) * (3 - k) as f32;
+            let rr = r * (0.62 + 0.14 * k as f32) * (1.05 - 0.18 * (1.0 - f));
+            p.circle(
+                x + ox,
+                y + oy,
+                rr,
+                Color::new(0.58, 0.63, 0.70, 0.16 * f + 0.05),
+            );
+        }
+        p.circle_lines(x, y, r, 1.0, Color::new(0.7, 0.75, 0.85, 0.1 * f + 0.05));
+    }
+
     // bullets
     for b in app.world.bullets.iter() {
         let (x, y) = v.pt(b.pos);
@@ -380,6 +401,41 @@ fn draw_sensors(app: &App, p: &Painter, v: &View, id: usize) {
         return;
     }
     let c = tank_color(id);
+    // vision cones: fovea (±70°, full detail) and periphery (±140°, coarse)
+    for (half, alpha, w) in [
+        (tanksim::FOVEA_HALF, 0.20, 2.0f32),
+        (tanksim::PERIPH_HALF, 0.08, 1.2f32),
+    ] {
+        for side in [-1.0f32, 1.0] {
+            let ang = t.turret_ang + side * half;
+            let end = t.pos + Vec2::from_angle(ang) * tanksim::VIEW_RANGE;
+            p.dashed(
+                t.pos,
+                end,
+                w,
+                12.0 * v.scale,
+                Color::new(c.r, c.g, c.b, alpha),
+            );
+        }
+    }
+    // sweep the fovea faintly
+    {
+        let r = 180.0;
+        let (cx, cy) = v.pt(t.pos);
+        for k in 0..10 {
+            let a0 = t.turret_ang - tanksim::FOVEA_HALF
+                + (k as f32 / 10.0) * (2.0 * tanksim::FOVEA_HALF);
+            let a1 = a0 + (2.0 * tanksim::FOVEA_HALF) / 10.0;
+            let p0 = v.pt(t.pos + Vec2::from_angle(a0) * r);
+            let p1 = v.pt(t.pos + Vec2::from_angle(a1) * r);
+            p.tri(
+                Vec2::new(cx, cy),
+                Vec2::new(p0.0, p0.1),
+                Vec2::new(p1.0, p1.1),
+                Color::new(c.r, c.g, c.b, 0.045),
+            );
+        }
+    }
     for k in 0..8 {
         let off = k as f32 * PI * 0.25;
         let dir = Vec2::from_angle(t.body_ang + off);
@@ -590,6 +646,57 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         }
     }
 
+    // active neural skills
+    if t.skill_t[1] > 0.0 {
+        // energy shield bubble
+        let f = (t.skill_t[1] / tanksim::SHIELD_TIME).clamp(0.0, 1.0);
+        let pulse = 0.4 + 0.2 * (app.clock * 11.0).sin();
+        p.circle_lines(
+            cx,
+            cy,
+            21.0 * s,
+            1.6,
+            Color::new(0.42, 1.0, 0.66, pulse * (0.4 + 0.6 * f)),
+        );
+        p.circle_lines(cx, cy, 26.0 * s, 0.9, Color::new(0.42, 1.0, 0.66, 0.22 * f));
+    }
+    if t.skill_t[0] > 0.0 {
+        // dash: motion streak lines behind the hull
+        let back = t.body_ang + PI;
+        for k in 0..3 {
+            let off = (k as f32 - 1.0) * 9.0;
+            let perp = Vec2::from_angle(t.body_ang + PI * 0.5) * off;
+            let a = t.pos + Vec2::from_angle(back) * (20.0 + 10.0 * k as f32) + perp;
+            let b = t.pos + Vec2::from_angle(back) * (34.0 + 10.0 * k as f32) + perp;
+            let (ax, ay) = v.pt(a);
+            let (bx, by) = v.pt(b);
+            p.line(ax, ay, bx, by, 1.4, Color::new(c.r, c.g, c.b, 0.4));
+        }
+    }
+    if t.skill_t[2] > 0.0 {
+        // field repair: green wrench cross above the hull
+        let f = (t.skill_t[2] / tanksim::REPAIR_TIME).clamp(0.0, 1.0);
+        let (rx, ry) = v.pt(t.pos + Vec2::new(0.0, -34.0));
+        p.line(rx - 6.0 * s, ry, rx + 6.0 * s, ry, 2.0, Color::new(0.42, 1.0, 0.66, 0.85));
+        p.line(rx, ry - 6.0 * s, rx, ry + 6.0 * s, 2.0, Color::new(0.42, 1.0, 0.66, 0.85));
+        p.circle_lines(rx, ry, 10.0 * s, 0.9, Color::new(0.42, 1.0, 0.66, 0.4 * f + 0.3));
+    }
+    if t.emp_t > 0.0 {
+        // EMP-stunned: electric jitter around the turret ring
+        let f = (t.emp_t / tanksim::EMP_TIME).clamp(0.0, 1.0);
+        let (tx, ty) = v.pt(t.pos);
+        for k in 0..5 {
+            let a = app.clock * 21.0 + k as f32 * 1.9;
+            let r0 = 15.0 + ((a * 3.1).sin() * 3.0);
+            let seg = Vec2::from_angle(a) * r0 * s;
+            let seg2 = Vec2::from_angle(a + 0.5) * (r0 + 4.0) * s;
+            let (x0, y0) = (tx + seg.x, ty + seg.y);
+            let (x1, y1) = (tx + seg2.x, ty + seg2.y);
+            p.line(x0, y0, x1, y1, 1.3, Color::new(0.62, 0.75, 1.0, 0.5 * f + 0.3));
+        }
+        p.circle_lines(tx, ty, 13.0 * s, 1.0, Color::new(0.62, 0.75, 1.0, 0.35));
+    }
+
     if app.hit_flash[id] > 0.01 {
         p.quad(
             cx,
@@ -601,8 +708,8 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         );
     }
 
-    // health + reload
-    let frac = (t.hp / 100.0).clamp(0.0, 1.0);
+    // health + reload + skill readiness
+    let frac = (t.hp / tanksim::TANK_HP).clamp(0.0, 1.0);
     let w = 42.0 * s;
     let hy = cy - 27.0 * s;
     p.rect(
@@ -620,6 +727,33 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         1.0 * s,
         Color::new(c.r, c.g, c.b, 0.55),
     );
+    // five skill cooldown pips: full = ready, partial = recharging
+    let pip_w = (w - 4.0 * 1.5) / 5.0;
+    for k in 0..5 {
+        let px0 = cx - w * 0.5 + k as f32 * (pip_w + 1.5);
+        let ready = t.skill_ready(k);
+        let pc = [
+            Color::new(1.0, 0.92, 0.5, 1.0),
+            Color::new(0.42, 1.0, 0.66, 1.0),
+            Color::new(0.42, 1.0, 0.66, 1.0),
+            Color::new(0.75, 0.8, 0.9, 1.0),
+            Color::new(1.0, 0.68, 0.3, 1.0),
+        ][k];
+        let (pr, pg, pb, pa) = (pc.r, pc.g, pc.b, pc.a);
+        p.rect(px0, hy + 5.6 * s, pip_w, 1.6 * s, Color::new(0.0, 0.0, 0.0, 0.55));
+        p.rect(
+            px0,
+            hy + 5.6 * s,
+            pip_w * ready,
+            1.6 * s,
+            Color::new(
+                pr * (0.35 + 0.65 * ready),
+                pg * (0.35 + 0.65 * ready),
+                pb * (0.35 + 0.65 * ready),
+                pa * (0.4 + 0.6 * ready),
+            ),
+        );
+    }
     p.text_center(
         &app.fonts.mono,
         CALLSIGNS[id],
