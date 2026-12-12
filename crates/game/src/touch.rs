@@ -5,12 +5,16 @@
 //!   five skill buttons in an arc (all >= 48px hit targets).
 //! - Not piloting: one-finger drag pans the free camera, pinch zooms, and a
 //!   quick tap acts exactly like a mouse click (focus tanks, HUD buttons,
-//!   dev console) so the whole UI works finger-first.
-//! - PILOT button in the header possesses the focused tank.
+//!   control deck) so the whole UI works finger-first. A tap that starts on
+//!   any registered HUD control never pans the camera, and a drag only pans
+//!   once it clearly leaves the tap radius — tapping buttons can no longer
+//!   nudge the camera into FREE mode (v6 fix).
+//! - PILOT button in the header possesses / releases the focused tank (and
+//!   always responds, even mid-pilot — the press-order fix lives in main).
 
 use macroquad::prelude::*;
 use crate::theme::{
-    col, CamMode, View, ARENA_H, ARENA_W, ARENA_X, ARENA_Y, C_BORDER, C_CYAN, C_DIM, C_GREEN,
+    col, CamMode, View, ARENA_H, ARENA_W, ARENA_X, ARENA_Y, C_BORDER, C_CYAN, C_GREEN,
     C_ORANGE, C_RED, C_TEXT, Painter,
 };
 
@@ -156,6 +160,10 @@ pub fn update(app: &mut App, p: &Painter) {
             TouchPhase::Started => {
                 app.touch.down.push((id, (dx, dy)));
                 app.touch.tap_start = Some((id, (dx, dy)));
+                // A touch that begins on any HUD control (header buttons,
+                // cards, the control deck) is UI interaction — never a
+                // camera pan / stick.
+                let on_ui = app.ui.hit(dx, dy).is_some();
                 if piloting {
                     // button hit-tests first
                     let fire = fire_button();
@@ -189,8 +197,9 @@ pub fn update(app: &mut App, p: &Painter) {
                         base: (dx, dy),
                         pos: (dx, dy),
                     });
-                } else if !piloting {
-                    // free camera pan anchor
+                } else if !piloting && !on_ui {
+                    // free camera pan anchor (only for battlefield touches;
+                    // engagement happens after the drag leaves tap radius)
                     app.touch.pan_anchor = Some((dx, dy));
                 }
             }
@@ -226,17 +235,22 @@ pub fn update(app: &mut App, p: &Painter) {
                     app.touch.pinch_dist = Some(dist);
                     app.touch.pan_anchor = None;
                 } else if !piloting {
-                    // single finger drag: pan the free camera
+                    // single finger drag: pan the free camera — but only
+                    // once the finger has clearly left the tap radius, so
+                    // taps on HUD controls never jerk the camera.
                     if let Some((ax, ay)) = app.touch.pan_anchor {
-                        if app.camera.mode != CamMode::Free {
-                            app.camera.mode = CamMode::Free;
+                        let moved = ((dx - ax).powi(2) + (dy - ay).powi(2)).sqrt();
+                        if moved > 18.0 {
+                            if app.camera.mode != CamMode::Free {
+                                app.camera.mode = CamMode::Free;
+                            }
+                            let scale = View::new(&app.camera, tanksim::Vec2::ZERO).scale;
+                            app.camera.free_center.x =
+                                (app.camera.free_center.x - (dx - ax) / scale).clamp(0.0, tanksim::WORLD_W);
+                            app.camera.free_center.y =
+                                (app.camera.free_center.y - (dy - ay) / scale).clamp(0.0, tanksim::WORLD_H);
+                            app.touch.pan_anchor = Some((dx, dy));
                         }
-                        let scale = View::new(&app.camera, tanksim::Vec2::ZERO).scale;
-                        app.camera.free_center.x =
-                            (app.camera.free_center.x - (dx - ax) / scale).clamp(0.0, tanksim::WORLD_W);
-                        app.camera.free_center.y =
-                            (app.camera.free_center.y - (dy - ay) / scale).clamp(0.0, tanksim::WORLD_H);
-                        app.touch.pan_anchor = Some((dx, dy));
                     }
                 }
             }
@@ -324,10 +338,12 @@ pub fn draw_controls(app: &App, p: &Painter) {
         );
         p.circle_lines(s.base.0 + dx * k, s.base.1 + dy * k, 30.0, 2.0, col(C_CYAN, 0.8));
     } else {
-        // hint ring in the left thumb zone
+        // hint ring in the left thumb zone (bright enough to read over
+        // grass/terrain, still clearly secondary to the live stick)
         let (hx, hy) = (ARENA_X + 150.0, ARENA_Y + ARENA_H - 130.0);
-        p.circle_lines(hx, hy, 58.0, 1.4, Color::new(0.3, 0.5, 0.65, 0.22));
-        p.text_center(&app.fonts.mono, "MOVE", hx, hy - 4.0, 10.0, col(C_DIM, 0.5));
+        p.circle_lines(hx, hy, 58.0, 1.6, col(C_CYAN, 0.30));
+        p.circle_lines(hx, hy, 44.0, 1.0, col(C_CYAN, 0.16));
+        p.text_center(&app.fonts.mono, "MOVE", hx, hy - 4.0, 10.0, col(C_TEXT, 0.55));
     }
     // aim stick hint / active
     if let Some(s) = app.touch.aim_stick.as_ref() {

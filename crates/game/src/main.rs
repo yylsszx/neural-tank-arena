@@ -1,10 +1,10 @@
 mod audio;
 mod dev;
 mod fx;
+mod hud;
 mod render;
 mod theme;
 mod touch;
-mod ui;
 
 use macroquad::prelude::*;
 use tanksim::evolve::Evolution;
@@ -133,6 +133,14 @@ pub struct App {
     pub warden_poll_t: f32,
     /// Tablet-first touch controls (virtual sticks, buttons, gestures).
     pub touch: touch::TouchState,
+    /// v6 widget registry: the single source of geometry for the whole HUD
+    /// (draw and hit-test share it, so clicks can never miss buttons).
+    pub ui: hud::Ui,
+    /// True while a mouse press landed on HUD chrome: suppresses the pilot
+    /// gun so clicking PAUSE / PILOT never fires a shell as a side effect.
+    pub ptr_on_ui: bool,
+    /// Last frame delta (drives UI animation decay inside hud::draw).
+    pub last_dt: f32,
     track_accum: f32,
     skill_fx_accum: f32,
 }
@@ -189,6 +197,9 @@ impl App {
             warden_reload: false,
             warden_poll_t: 0.0,
             touch: touch::TouchState::new(),
+            ui: hud::Ui::new(),
+            ptr_on_ui: false,
+            last_dt: 0.0,
             track_accum: 0.0,
             skill_fx_accum: 0.0,
         }
@@ -244,12 +255,20 @@ impl App {
 
     fn update(&mut self, dt: f32) {
         self.clock += dt;
+        self.last_dt = dt;
         let inst = 1.0 / dt.max(0.0001);
         self.fps = if self.fps <= 0.1 {
             inst
         } else {
             self.fps * 0.92 + inst * 0.08
         };
+        // Deck slide-in easing (open_t chases the open flag).
+        let target = if self.dev.open { 1.0 } else { 0.0 };
+        let k = (1.0 - (-10.0 * dt).exp()).clamp(0.0, 1.0);
+        self.dev.open_t += (target - self.dev.open_t) * k;
+        if !self.dev.open && self.dev.open_t < 0.02 {
+            self.dev.open_t = 0.0;
+        }
         // Quality governor: drives FX density/cap and the hidden evolution
         // budget from the measured framerate (AUTO) or the manual pick.
         self.dev.auto_step(dt, self.fps);
@@ -302,8 +321,8 @@ impl App {
             let p = Painter::new();
             touch::update(self, &p);
         }
-        // Dev panel interactions that need held-button state (sliders).
-        dev::handle_drag(self);
+        // Slider dragging inside the control deck.
+        hud::deck::drag(self);
 
         if !self.started || self.paused {
             return;
@@ -409,7 +428,9 @@ impl App {
         let m = view.world((mx - p.ox) / p.s, (my - p.oy) / p.s);
         let aim = wrap_pi((m - t.pos).angle() - t.turret_ang);
         let mut turret = (aim * 3.0).clamp(-1.0, 1.0);
-        let mut fire = is_mouse_button_down(MouseButton::Left);
+        // The gun only fires when the press landed on open battlefield —
+        // never while the pointer is holding a HUD control.
+        let mut fire = is_mouse_button_down(MouseButton::Left) && !self.ptr_on_ui;
         // Virtual sticks / buttons merge on top (tablet pilot).
         touch::apply_drive(self, &mut throttle, &mut steer, &mut turret, &mut fire);
         let mut skills = self.player_skills;
@@ -843,20 +864,29 @@ impl App {
             return;
         }
 
-        // --- keyboard shortcuts (developer-grade) ---------------------------
-        // NOTE: on wasm miniquad's key table maps the backquote key to
-        // KeyCode::Apostrophe (no GraveAccent in the web keycode table), so
-        // both keys open the console; on native either one works too.
-        if is_key_pressed(KeyCode::GraveAccent) || is_key_pressed(KeyCode::Apostrophe) {
-            self.dev.open = !self.dev.open;
-            self.click_sound();
-        }
-        if is_key_pressed(KeyCode::Z) {
-            self.camera.cycle();
-            self.click_sound();
-        }
-        if is_key_pressed(KeyCode::V) {
-            self.dev.show_all_vision = !self.dev.show_all_vision;
+        // ---- keyboard shortcuts (single dispatch with the buttons) -------
+        // Every hotkey maps to a widget id and runs the exact same action
+        // the on-screen control runs — parity by construction.
+        // NOTE: on wasm miniquad maps the backquote key to KeyCode::Apostrophe
+        // (no GraveAccent in the web keycode table), so both open the deck;
+        // on native either one works too.
+        for code in [
+            KeyCode::GraveAccent,
+            KeyCode::Apostrophe,
+            KeyCode::P,
+            KeyCode::Space,
+            KeyCode::Period,
+            KeyCode::F,
+            KeyCode::Z,
+            KeyCode::V,
+            KeyCode::M,
+            KeyCode::R,
+        ] {
+            if is_key_pressed(code) {
+                if let Some(w) = hud::key_wid(code) {
+                    hud::activate(self, w);
+                }
+            }
         }
         if is_key_pressed(KeyCode::G) {
             self.spawn_tank_at_cursor();
@@ -869,37 +899,39 @@ impl App {
                 self.world.tanks[f].vel = Vec2::ZERO;
             }
         }
-        if is_key_pressed(KeyCode::P) {
-            let next = match self.player {
-                Some(i) => {
-                    let _ = i;
-                    None
-                }
-                None => Some(self.focus.unwrap_or(0)),
-            };
-            if let Some(pid) = next {
-                self.focus = Some(pid);
-            }
-            self.player = next;
-            if self.player.is_some() {
-                self.camera.mode = CamMode::Focus;
+        if is_key_pressed(KeyCode::Escape) {
+            // close the deck first; only then clear the focus.
+            if self.dev.open {
+                self.dev.open = false;
+            } else {
+                self.focus = None;
             }
         }
-        if is_key_pressed(KeyCode::Period) && self.paused {
-            // Frame-step while paused.
-            self.simulate_tick();
-            self.process_events();
+        if is_key_pressed(KeyCode::Key0) {
+            self.focus = None;
+        }
+        let keys = [
+            KeyCode::Key1,
+            KeyCode::Key2,
+            KeyCode::Key3,
+            KeyCode::Key4,
+            KeyCode::Key5,
+            KeyCode::Key6,
+            KeyCode::Key7,
+            KeyCode::Key8,
+        ];
+        for (i, k) in keys.iter().enumerate() {
+            if is_key_pressed(*k) && self.player.is_none() {
+                self.focus = if self.focus == Some(i) { None } else { Some(i) };
+            }
         }
 
         // Wheel zoom in free mode.
         let (wheel, _) = mouse_wheel();
         if wheel.abs() > 0.01 {
-            match self.camera.mode {
-                CamMode::Free => {
-                    self.camera.free_zoom = (self.camera.free_zoom * (1.0 + wheel * 0.0012))
-                        .clamp(0.55, 3.4);
-                }
-                _ => {}
+            if let CamMode::Free = self.camera.mode {
+                self.camera.free_zoom = (self.camera.free_zoom * (1.0 + wheel * 0.0012))
+                    .clamp(0.55, 3.4);
             }
         }
 
@@ -916,142 +948,50 @@ impl App {
         let (mx, my) = mouse_position();
         self.last_mouse = (mx, my);
 
-        let (mx, my) = mouse_position();
+        // ---- pointer press (mouse click or confirmed touch tap) -----------
+        // HUD controls are hit-tested FIRST — even while piloting, so the
+        // PILOT/RELEASE, PAUSE, SPEED ... buttons always respond to mouse
+        // and touch (the v5 bug: piloting swallowed clicks, making the
+        // buttons feel dead and trapping touch users in pilot mode).
         let bx = (mx - p.ox) / p.s;
         let by = (my - p.oy) / p.s;
-        // A confirmed touch tap behaves exactly like a mouse click.
         let tap = self.touch.consume_tap();
-        let (bx, by) = match tap {
-            Some((tx, ty)) => (tx, ty),
-            None => (bx, by),
-        };
-        let click = is_mouse_button_pressed(MouseButton::Left) || tap.is_some();
+        let mouse_press = is_mouse_button_pressed(MouseButton::Left);
+        if mouse_press || tap.is_some() {
+            let (cx, cy) = tap.unwrap_or((bx, by));
+            let swallowed = hud::pointer(self, cx, cy);
+            if swallowed {
+                // A press that landed on HUD chrome must not fire the gun.
+                if mouse_press {
+                    self.ptr_on_ui = true;
+                }
+            } else if self.player.is_none() {
+                self.pick_tank_at(cx, cy);
+            }
+        }
+        if !is_mouse_button_down(MouseButton::Left) {
+            self.ptr_on_ui = false;
+        }
+    }
 
-        // Dev panel first: it swallows actual clicks inside its own frame.
-        if self.dev.open && click {
-            if dev::handle_click(self, bx, by) {
-                return;
+    /// Click on open battlefield: focus the nearest tank under the point.
+    fn pick_tank_at(&mut self, bx: f32, by: f32) {
+        if bx >= ARENA_X && bx <= ARENA_X + ARENA_W && by >= ARENA_Y && by <= ARENA_Y + ARENA_H {
+            let view = View::new(&self.camera, Vec2::ZERO);
+            let w = view.world(bx, by);
+            let mut best: Option<(usize, f32)> = None;
+            for (i, t) in self.world.tanks.iter().enumerate() {
+                if !t.alive {
+                    continue;
+                }
+                let d = t.pos.dist(w);
+                if d < 58.0 && best.map(|b| d < b.1).unwrap_or(true) {
+                    best = Some((i, d));
+                }
             }
-        }
-
-        if click {
-            let m = macroquad::prelude::Vec2::new(bx, by);
-            if self.player.is_some() {
-                // While piloting, the left button fires the gun; keep the dev
-                // panel usable but skip the other HUD buttons.
-                return;
-            }
-            if ui::pause_rect().contains(m) {
-                self.paused = !self.paused;
+            self.focus = best.map(|b| b.0);
+            if self.focus.is_some() {
                 self.click_sound();
-                return;
-            }
-            if ui::speed_rect().contains(m) {
-                self.speed = match self.speed {
-                    1.0 => 2.0,
-                    2.0 => 4.0,
-                    _ => 1.0,
-                };
-                self.click_sound();
-                return;
-            }
-            if ui::sound_rect().contains(m) {
-                if let Some(sfx) = &mut self.sfx {
-                    sfx.enabled = !sfx.enabled;
-                }
-                self.paused = false;
-                self.click_sound();
-                return;
-            }
-            if ui::restart_rect().contains(m) {
-                self.new_match();
-                self.click_sound();
-                return;
-            }
-            if ui::pilot_rect().contains(m) {
-                // Possess / release the focused tank (same as the P key).
-                let next = match self.player {
-                    Some(i) => {
-                        let _ = i;
-                        None
-                    }
-                    None => Some(self.focus.unwrap_or(0)),
-                };
-                if let Some(pid) = next {
-                    self.focus = Some(pid);
-                }
-                self.player = next;
-                if self.player.is_some() {
-                    self.camera.mode = CamMode::Focus;
-                }
-                self.click_sound();
-                return;
-            }
-            // The side panel shows 8 brawler cards; the Warden gets its own
-            // status lines in the panel footer (inspect it via dev console).
-            for i in 0..self.world.tanks.len().min(8) {
-                if ui::card_rect(i).contains(m) {
-                    self.focus = if self.focus == Some(i) { None } else { Some(i) };
-                    self.click_sound();
-                    return;
-                }
-            }
-            if bx >= ARENA_X && bx <= ARENA_X + ARENA_W && by >= ARENA_Y && by <= ARENA_Y + ARENA_H
-            {
-                let view = View::new(&self.camera, Vec2::ZERO);
-                let w = view.world(bx, by);
-                let mut best: Option<(usize, f32)> = None;
-                for (i, t) in self.world.tanks.iter().enumerate() {
-                    if !t.alive {
-                        continue;
-                    }
-                    let d = t.pos.dist(w);
-                    if d < 58.0 && best.map(|b| d < b.1).unwrap_or(true) {
-                        best = Some((i, d));
-                    }
-                }
-                self.focus = best.map(|b| b.0);
-                if self.focus.is_some() {
-                    self.click_sound();
-                }
-            }
-        }
-
-        if is_key_pressed(KeyCode::Space) {
-            self.paused = !self.paused;
-            self.click_sound();
-        }
-        if is_key_pressed(KeyCode::F) {
-            self.speed = match self.speed {
-                1.0 => 2.0,
-                2.0 => 4.0,
-                _ => 1.0,
-            };
-        }
-        if is_key_pressed(KeyCode::R) {
-            self.new_match();
-        }
-        if is_key_pressed(KeyCode::M) {
-            if let Some(sfx) = &mut self.sfx {
-                sfx.enabled = !sfx.enabled;
-            }
-        }
-        if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Key0) {
-            self.focus = None;
-        }
-        let keys = [
-            KeyCode::Key1,
-            KeyCode::Key2,
-            KeyCode::Key3,
-            KeyCode::Key4,
-            KeyCode::Key5,
-            KeyCode::Key6,
-            KeyCode::Key7,
-            KeyCode::Key8,
-        ];
-        for (i, k) in keys.iter().enumerate() {
-            if is_key_pressed(*k) && self.player.is_none() {
-                self.focus = if self.focus == Some(i) { None } else { Some(i) };
             }
         }
     }
@@ -1155,16 +1095,9 @@ impl App {
         render::draw_arena(self, &p, &view);
         // On-screen pilot controls (virtual sticks, fire + skill buttons).
         touch::draw_controls(self, &p);
-        if self.paused && self.started {
-            ui::draw_pause_overlay(self, &p);
-        }
-        ui::draw_hud(self, &p);
-        if self.dev.open {
-            dev::draw(self, &p);
-        }
-        if !self.started {
-            ui::draw_intro(self, &p);
-        }
+        // Full HUD stack: header, telemetry panel, footer, pause overlay,
+        // control deck, intro — all through the unified widget registry.
+        hud::draw(self, &p);
     }
 }
 
@@ -1399,14 +1332,61 @@ async fn main() {
     }
     let mut app = App::new(fonts, sfx, pack, warden);
     // Debug harness (headless verification): auto-start and dump screenshots.
-    let autostart = std::env::var("NTA_AUTOSTART").is_ok();
+    // NTA_UI_SHOT=<state> stages a specific UI state for capture:
+    //   battle | paused | deck | deck_view | deck_units | deck_tune |
+    //   deck_evo | deck_warden | pilot
+    let ui_shot = std::env::var("NTA_UI_SHOT").ok();
+    let autostart = std::env::var("NTA_AUTOSTART").is_ok() || ui_shot.is_some();
     let shot_dir = std::env::var("NTA_SHOT_DIR").ok();
     let mut shot_timer = 0.0f32;
     let mut shot_index = 0u32;
     const SHOT_COUNT: u32 = 10;
     const SHOT_EVERY: f32 = 2.5;
+    let (shot_count, shot_every) = if ui_shot.is_some() { (3u32, 1.4f32) } else { (SHOT_COUNT, SHOT_EVERY) };
     if autostart {
         app.start();
+    }
+    if let Some(mode) = &ui_shot {
+        // Let the intro/boot clear, then stage the requested UI state.
+        app.focus = Some(2);
+        match mode.as_str() {
+            "paused" => app.paused = true,
+            "deck" | "deck_sim" => {
+                app.dev.open = true;
+                app.dev.tab = 0;
+                app.dev.open_t = 1.0;
+            }
+            "deck_view" => {
+                app.dev.open = true;
+                app.dev.tab = 1;
+                app.dev.open_t = 1.0;
+            }
+            "deck_units" => {
+                app.dev.open = true;
+                app.dev.tab = 2;
+                app.dev.open_t = 1.0;
+            }
+            "deck_tune" => {
+                app.dev.open = true;
+                app.dev.tab = 3;
+                app.dev.open_t = 1.0;
+            }
+            "deck_evo" => {
+                app.dev.open = true;
+                app.dev.tab = 4;
+                app.dev.open_t = 1.0;
+            }
+            "deck_warden" => {
+                app.dev.open = true;
+                app.dev.tab = 5;
+                app.dev.open_t = 1.0;
+            }
+            "pilot" => {
+                app.player = Some(0);
+                app.camera.mode = CamMode::Focus;
+            }
+            _ => {}
+        }
     }
     loop {
         let dt = get_frame_time().clamp(0.0001, 0.05);
@@ -1440,7 +1420,7 @@ async fn main() {
         app.draw();
         if let Some(dir) = &shot_dir {
             shot_timer += dt;
-            if shot_timer >= SHOT_EVERY && shot_index < SHOT_COUNT {
+            if shot_timer >= shot_every && shot_index < shot_count {
                 shot_timer = 0.0;
                 let img = get_screen_data();
                 let path = format!("{}/shot_{:02}.ppm", dir, shot_index);
@@ -1459,7 +1439,7 @@ async fn main() {
                 let _ = std::fs::write(&path, out);
                 shot_index += 1;
             }
-            if shot_index >= SHOT_COUNT {
+            if shot_index >= shot_count {
                 // Verification run complete.
                 break;
             }

@@ -12,3 +12,6 @@ serde_json = "1"
 [[bin]]
 name = "game"
 path = "src/main.rs"
+
+[features]
+nta-debug-pointer = []

@@ -114,6 +114,15 @@ pub const C_RED: u32 = 0xFF5C6C;
 pub const C_GREEN: u32 = 0x6BFFA8;
 pub const C_BRICK: u32 = 0x9B5A3C;
 
+// ---- v6 HUD design tokens ----------------------------------------------
+// One shared set of button/deck colours instead of ad-hoc hexes scattered
+// through the drawing code: every control on screen uses exactly the same
+// chrome, so hover/active states read consistently everywhere.
+pub const C_BTN_BG: u32 = 0x0C1523;
+pub const C_BTN_HOVER: u32 = 0x152234;
+pub const C_BTN_ACTIVE: u32 = 0x123242;
+pub const C_DECK_BG: u32 = 0x060B14;
+
 pub const TANK_HEX: [u32; 8] = [
     0x3BE8FF, 0xFF9F43, 0xFF5C9D, 0x9DFF6A, 0xB48CFF, 0xFFD23F, 0xFF5C5C, 0x4DFFC3,
 ];
