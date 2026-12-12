@@ -43,6 +43,58 @@ pub const EMP_CD: f32 = 18.0;
 pub const EMP_TIME: f32 = 1.0;
 pub const EMP_RADIUS: f32 = 240.0;
 
+/// Runtime-tunable combat parameters. Defaults mirror the classic constants;
+/// the developer panel mutates these live so one can replay "what if" balance
+/// questions without rebuilding.
+#[derive(Clone, Copy, Debug)]
+pub struct Tuning {
+    pub max_speed: f32,
+    pub accel: f32,
+    pub brake: f32,
+    pub turn_rate: f32,
+    pub turret_rate: f32,
+    pub fire_cooldown: f32,
+    pub bullet_speed: f32,
+    pub bullet_damage: f32,
+    pub bullet_life: f32,
+    pub tank_hp: f32,
+    pub respawn_delay: f32,
+    pub spawn_shield: f32,
+    pub dash_boost: f32,
+    pub shield_damp: f32,
+    pub repair_amount: f32,
+    pub emp_radius: f32,
+    pub emp_time: f32,
+    pub smoke_radius: f32,
+    pub smoke_life: f32,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            max_speed: MAX_SPEED,
+            accel: ACCEL,
+            brake: BRAKE,
+            turn_rate: TURN_RATE,
+            turret_rate: TURRET_RATE,
+            fire_cooldown: FIRE_COOLDOWN,
+            bullet_speed: BULLET_SPEED,
+            bullet_damage: BULLET_DAMAGE,
+            bullet_life: BULLET_LIFE,
+            tank_hp: TANK_HP,
+            respawn_delay: RESPAWN_DELAY,
+            spawn_shield: SPAWN_SHIELD,
+            dash_boost: DASH_BOOST,
+            shield_damp: SHIELD_DAMP,
+            repair_amount: REPAIR_AMOUNT,
+            emp_radius: EMP_RADIUS,
+            emp_time: EMP_TIME,
+            smoke_radius: SMOKE_RADIUS,
+            smoke_life: SMOKE_LIFE,
+        }
+    }
+}
+
 /// Skill index -> (cooldown, duration) used for HUD readouts.
 pub const SKILL_CD: [f32; SKILL_COUNT] = [DASH_CD, SHIELD_CD, REPAIR_CD, SMOKE_CD, EMP_CD];
 pub const SKILL_TIME: [f32; SKILL_COUNT] = [DASH_TIME, SHIELD_TIME, REPAIR_TIME, SMOKE_LIFE, EMP_TIME];
@@ -60,6 +112,22 @@ pub struct Control {
 
 /// Raw output threshold for a skill head to count as "use" (sigmoid(2*x) > 0.77).
 pub const SKILL_TRIGGER: f32 = 0.6;
+
+/// Seconds a received hit stays in the damage-direction memory.
+pub const HIT_MEM: f32 = 5.0;
+/// Seconds a lost sight contact stays in the last-seen memory.
+pub const SEEN_MEM: f32 = 8.0;
+
+impl Tank {
+    /// Freshly-zeroed temporal memory block (used on spawns and respawns).
+    pub fn reset_memory(&mut self) {
+        self.prev_control = Control::IDLE;
+        self.hit_dir = 0.0;
+        self.hit_t = 0.0;
+        self.mem_seen_ang = [0.0; 2];
+        self.mem_seen_age = [SEEN_MEM; 2];
+    }
+}
 
 impl Control {
     #[inline]
@@ -122,6 +190,18 @@ pub struct Tank {
     pub emp_t: f32,
     /// Times each skill was activated (stats only).
     pub skill_uses: [u32; SKILL_COUNT],
+
+    // --- temporal memory (the policy's "inner state") ------------------------
+    /// Control actually executed on the previous tick (action inertia).
+    pub prev_control: Control,
+    /// Direction the last damaging shell came from (absolute angle).
+    pub hit_dir: f32,
+    /// Remaining strength of the damage-direction memory (seconds).
+    pub hit_t: f32,
+    /// Last two confirmed sight contacts (absolute angles), oldest slot first.
+    pub mem_seen_ang: [f32; 2],
+    /// Age in seconds of those sight contacts; large values mean "stale".
+    pub mem_seen_age: [f32; 2],
 }
 
 impl Tank {

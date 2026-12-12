@@ -263,6 +263,72 @@ impl Fx {
         self.add_shake(if broken { 2.0 } else { 0.8 });
     }
 
+    /// Shell splashed down into open water.
+    pub fn splash(&mut self, pos: Vec2) {
+        for _ in 0..6 {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::from_angle(a) * self.rng.range(30.0, 90.0),
+                life: self.rng.range(0.25, 0.5),
+                max_life: 0.5,
+                size: self.rng.range(1.5, 3.0),
+                color: Color::new(0.45, 0.75, 1.0, 0.7),
+                kind: Kind::Spark,
+                drag: 1.4,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
+        self.particles.push(Particle {
+            pos,
+            vel: Vec2::ZERO,
+            life: 0.35,
+            max_life: 0.35,
+            size: 12.0,
+            color: Color::new(0.4, 0.7, 1.0, 0.25),
+            kind: Kind::Ring,
+            drag: 0.0,
+            rot: 0.0,
+            spin: 0.0,
+        });
+    }
+
+    /// Shell absorbed by rubble / rubble collapsed to open ground.
+    pub fn rubble(&mut self, pos: Vec2, broken: bool) {
+        let n = if broken { 10 } else { 3 };
+        for _ in 0..n {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::from_angle(a) * self.rng.range(50.0, 200.0),
+                life: self.rng.range(0.3, 0.75),
+                max_life: 0.75,
+                size: self.rng.range(2.0, 5.0),
+                color: Color::new(0.35, 0.37, 0.42, 1.0),
+                kind: Kind::Debris,
+                drag: 1.1,
+                rot: a,
+                spin: self.rng.range(-9.0, 9.0),
+            });
+        }
+        if broken {
+            self.particles.push(Particle {
+                pos,
+                vel: Vec2::ZERO,
+                life: 0.2,
+                max_life: 0.2,
+                size: 10.0,
+                color: Color::new(0.8, 0.82, 0.86, 0.4),
+                kind: Kind::Ring,
+                drag: 0.0,
+                rot: 0.0,
+                spin: 0.0,
+            });
+        }
+        self.add_shake(if broken { 1.2 } else { 0.4 });
+    }
+
     pub fn spark(&mut self, pos: Vec2) {
         for _ in 0..3 {
             let a = self.rng.range(0.0, std::f32::consts::TAU);

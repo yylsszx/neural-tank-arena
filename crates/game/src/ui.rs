@@ -166,8 +166,8 @@ fn draw_header(app: &App, p: &Painter) {
         (pause_rect(), Icon::Pause(app.paused), app.paused),
         (
             speed_rect(),
-            Icon::Text(format!("{}×", app.speed)),
-            app.speed > 1,
+            Icon::Text(format!("{:.2}×", app.speed)),
+            app.speed > 1.0,
         ),
         (
             sound_rect(),
@@ -331,8 +331,20 @@ fn draw_panel(app: &App, p: &Painter) {
     );
 
     let max_kills = app.world.tanks.iter().map(|t| t.kills).max().unwrap_or(0);
-    for i in 0..app.world.tanks.len() {
+    // The panel fits ten stacked cards; extra spawns are folded into the count.
+    let shown = app.world.tanks.len().min(8);
+    for i in 0..shown {
         draw_card(app, p, i, max_kills);
+    }
+    if app.world.tanks.len() > 8 {
+        p.text_center(
+            &app.fonts.mono,
+            &format!("+ {} EXTRA UNITS DEPLOYED", app.world.tanks.len() - 8),
+            PANEL_X + PANEL_W * 0.5,
+            CARD_Y + 8.0 * (CARD_H + CARD_GAP) + 4.0,
+            9.0,
+            col(C_DIM, 0.9),
+        );
     }
 
     p.text(
@@ -440,7 +452,7 @@ fn draw_card(app: &App, p: &Painter, i: usize, max_kills: u32) {
     // health + reload + skill readiness
     let hx = r.x + 12.0;
     let hw = r.w - 24.0;
-    let frac = (t.hp / tanksim::TANK_HP).clamp(0.0, 1.0);
+    let frac = (t.hp / app.world.tuning.tank_hp).clamp(0.0, 1.0);
     p.rect(hx, r.y + 30.0, hw, 4.4, Color::new(0.0, 0.0, 0.0, 0.55));
     p.rect(
         hx,
@@ -453,7 +465,7 @@ fn draw_card(app: &App, p: &Painter, i: usize, max_kills: u32) {
             col(0x333944, 0.5)
         },
     );
-    let ready = 1.0 - (t.cooldown / tanksim::FIRE_COOLDOWN).clamp(0.0, 1.0);
+    let ready = 1.0 - (t.cooldown / app.world.tuning.fire_cooldown).clamp(0.0, 1.0);
     p.rect(
         hx,
         r.y + 36.6,
@@ -610,15 +622,15 @@ fn draw_footer(app: &App, p: &Painter) {
     );
     p.text(
         &app.fonts.mono,
-        "1-8 INSPECT   ·   SPACE PAUSE   ·   F SPEED   ·   R RESTART   ·   M AUDIO   ·   CLICK A UNIT TO TRACE SENSORS",
+        "1-8 INSPECT  ·  ` / TAB DEV CONSOLE  ·  P PILOT  ·  Z CAMERA  ·  SPACE PAUSE  ·  F SPEED  ·  R RESTART  ·  M AUDIO",
         32.0,
         FOOTER_Y + 18.0,
         9.5,
         col(C_DIM, 0.9),
     );
     let right = format!(
-        "RUST/WASM  ·  {} PPO ITERATIONS OF LEAGUE SELF-PLAY  ·  {} FPS",
-        app.meta.generations, app.fps as u32
+        "RUST/WASM  ·  5 TERRAIN ARCHETYPES  ·  94-INPUT POLICIES  ·  LIVE EVOLUTION READY  ·  {} FPS",
+        app.fps as u32
     );
     p.text_right(
         &app.fonts.mono,

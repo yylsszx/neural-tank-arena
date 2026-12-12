@@ -20,6 +20,87 @@ pub const CARD_H: f32 = 94.0;
 pub const CARD_GAP: f32 = 6.5;
 pub const FOOTER_Y: f32 = 1002.0;
 
+/// Camera mode for the battle view.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum CamMode {
+    /// Whole battlefield fitted into the arena frame.
+    Overview,
+    /// Zoomed ~1.9x onto the inspected tank, smooth follow.
+    Focus,
+    /// Free pan (drag) and zoom (wheel): the developer eye.
+    Free,
+}
+
+/// Smoothed battle camera state.
+pub struct BattleCam {
+    pub mode: CamMode,
+    /// Follow target in world coordinates (Focus mode).
+    pub follow: Vec2,
+    /// Free-mode centre in world coordinates.
+    pub free_center: Vec2,
+    /// Free-mode zoom multiplier over the base fit scale.
+    pub free_zoom: f32,
+    /// Smoothed centre actually used for rendering.
+    pub smooth_center: Vec2,
+    /// Smoothed zoom multiplier actually used for rendering.
+    pub smooth_zoom: f32,
+}
+
+impl Default for BattleCam {
+    fn default() -> Self {
+        Self {
+            mode: CamMode::Overview,
+            follow: Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5),
+            free_center: Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5),
+            free_zoom: 1.0,
+            smooth_center: Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5),
+            smooth_zoom: 1.0,
+        }
+    }
+}
+
+impl BattleCam {
+    /// Zoom multiplier for the current mode.
+    fn zoom_target(&self) -> f32 {
+        match self.mode {
+            CamMode::Overview => 1.0,
+            CamMode::Focus => 1.9,
+            CamMode::Free => self.free_zoom,
+        }
+    }
+
+    fn center_target(&self) -> Vec2 {
+        match self.mode {
+            CamMode::Overview => Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5),
+            CamMode::Focus | CamMode::Free => {
+                if self.mode == CamMode::Free {
+                    self.free_center
+                } else {
+                    self.follow
+                }
+            }
+        }
+    }
+
+    /// Exponential smoothing towards the mode targets.
+    pub fn update(&mut self, dt: f32) {
+        let k = 1.0 - (-7.0 * dt).exp();
+        let ct = self.center_target();
+        self.smooth_center += (ct - self.smooth_center) * k;
+        let zt = self.zoom_target();
+        self.smooth_zoom += (zt - self.smooth_zoom) * k;
+    }
+
+    /// Cycle Overview -> Focus -> Free.
+    pub fn cycle(&mut self) {
+        self.mode = match self.mode {
+            CamMode::Overview => CamMode::Focus,
+            CamMode::Focus => CamMode::Free,
+            CamMode::Free => CamMode::Overview,
+        };
+    }
+}
+
 pub const C_BG: u32 = 0x04070D;
 pub const C_PANEL: u32 = 0x0A111D;
 pub const C_PANEL_2: u32 = 0x0C1523;
@@ -308,20 +389,49 @@ impl Painter {
     }
 }
 
-/// World-to-design-space transform for the arena.
+/// World-to-design-space transform for the arena, now camera-aware.
 #[derive(Clone, Copy)]
 pub struct View {
     pub scale: f32,
     pub ox: f32,
     pub oy: f32,
+    /// True when the view is zoomed in past the full-battle overview.
+    pub zoomed: bool,
 }
 
 impl View {
-    pub fn new(shake: Vec2) -> Self {
-        let scale = (ARENA_W / tanksim::WORLD_W).min(ARENA_H / tanksim::WORLD_H);
-        let ox = ARENA_X + (ARENA_W - tanksim::WORLD_W * scale) * 0.5 + shake.x;
-        let oy = ARENA_Y + (ARENA_H - tanksim::WORLD_H * scale) * 0.5 + shake.y;
-        Self { scale, ox, oy }
+    /// Base scale that fits the whole (2048x1280) battlefield into the frame.
+    pub fn base_scale() -> f32 {
+        (ARENA_W / tanksim::WORLD_W).min(ARENA_H / tanksim::WORLD_H)
+    }
+
+    pub fn new(camera: &BattleCam, shake: Vec2) -> Self {
+        let base = Self::base_scale();
+        let scale = (base * camera.smooth_zoom).max(base);
+        let view_w = tanksim::WORLD_W * scale;
+        let view_h = tanksim::WORLD_H * scale;
+        // Centre on the camera, then clamp so we never show outside the map
+        // (when zoomed out the clamps collapse to the fitted overview).
+        let mut ox = ARENA_X + (ARENA_W - view_w) * 0.5
+            + (camera.smooth_center.x - tanksim::WORLD_W * 0.5) * scale;
+        let mut oy = ARENA_Y + (ARENA_H - view_h) * 0.5
+            + (camera.smooth_center.y - tanksim::WORLD_H * 0.5) * scale;
+        if view_w <= ARENA_W {
+            ox = ox.clamp(ARENA_X, ARENA_X + ARENA_W - view_w);
+        } else {
+            ox = ARENA_X + (ARENA_W - view_w) * 0.5;
+        }
+        if view_h <= ARENA_H {
+            oy = oy.clamp(ARENA_Y, ARENA_Y + ARENA_H - view_h);
+        } else {
+            oy = ARENA_Y + (ARENA_H - view_h) * 0.5;
+        }
+        Self {
+            scale,
+            ox: ox + shake.x,
+            oy: oy + shake.y,
+            zoomed: camera.smooth_zoom > 1.12,
+        }
     }
 
     #[inline]
@@ -332,5 +442,11 @@ impl View {
     #[inline]
     pub fn len(&self, l: f32) -> f32 {
         l * self.scale
+    }
+
+    /// Screen (design) coordinates -> world coordinates.
+    #[inline]
+    pub fn world(&self, x: f32, y: f32) -> Vec2 {
+        Vec2::new((x - self.ox) / self.scale, (y - self.oy) / self.scale)
     }
 }

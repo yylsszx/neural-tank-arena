@@ -1,15 +1,19 @@
 mod audio;
+mod dev;
 mod fx;
 mod render;
 mod theme;
 mod ui;
 
 use macroquad::prelude::*;
+use tanksim::evolve::Evolution;
 use tanksim::nn::{BrainMeta, BrainPack, HIDDEN, INPUTS, OUTPUTS};
-use tanksim::{Brain, Control, Event, Vec2, World, TICK};
+use tanksim::{wrap_pi, Brain, Control, Event, Vec2, World, TICK};
+use theme::BattleCam;
 
 use audio::{Sfx, SfxKind};
 use fx::Fx;
+use render::TerrainCache;
 use theme::*;
 
 pub struct FeedEntry {
@@ -26,9 +30,15 @@ pub struct Banner {
     pub color: Color,
 }
 
+/// Ticks of hidden evolution work per frame (about 0.8s of simulated battle
+/// per frame - tuned so the visible battle stays at full framerate).
+const EVO_BUDGET: usize = 48;
+
 pub struct App {
     pub brains: Vec<Brain>,
     pub meta: BrainMeta,
+    /// Untouched factory weights, for resetting the live evolution.
+    pub base_pack: BrainPack,
     pub world: World,
     pub fonts: Fonts,
     pub sfx: Option<Sfx>,
@@ -37,14 +47,31 @@ pub struct App {
     pub outputs: Vec<[f32; OUTPUTS]>,
     pub focus: Option<usize>,
     pub paused: bool,
-    pub speed: u32,
+    pub speed: f32,
     pub started: bool,
     pub accum: f32,
     pub clock: f32,
     pub fps: f32,
-    pub hit_flash: [f32; 8],
+    pub hit_flash: Vec<f32>,
     pub feed: Vec<FeedEntry>,
     pub banner: Option<Banner>,
+    pub camera: BattleCam,
+    pub dev: dev::DevState,
+    /// Live browser evolution (None until started).
+    pub evolution: Option<Evolution>,
+    /// Evolved population waiting for the next round to go live.
+    pub evolve_pending: Option<Vec<Brain>>,
+    /// Tank index currently driven by the player (keyboard + mouse).
+    pub player: Option<usize>,
+    /// One-shot skill requests from the player this frame.
+    pub player_skills: [bool; 5],
+    /// Seconds of kill-cam slow motion remaining.
+    pub slowmo_t: f32,
+    pub terrain: TerrainCache,
+    /// Cached observation of the focus tank (dev heat map).
+    pub last_obs: [f32; tanksim::nn::INPUTS],
+    /// Raw mouse position from the previous frame (free-camera pan).
+    pub last_mouse: (f32, f32),
     track_accum: f32,
     skill_fx_accum: f32,
 }
@@ -66,9 +93,11 @@ impl App {
         let brains = pack.brains[..n].to_vec();
         let mut world = World::new(0x51EE_D2025, 8, 8, 12);
         world.clear_events();
+        let base_pack = pack.clone();
         Self {
             brains,
             meta: pack.meta,
+            base_pack,
             world,
             fonts,
             sfx,
@@ -77,14 +106,24 @@ impl App {
             outputs: vec![[0.0; OUTPUTS]; 8],
             focus: None,
             paused: false,
-            speed: 1,
+            speed: 1.0,
             started: false,
             accum: 0.0,
             clock: 0.0,
             fps: 0.0,
-            hit_flash: [0.0; 8],
+            hit_flash: vec![0.0; 16],
             feed: Vec::new(),
             banner: None,
+            camera: BattleCam::default(),
+            dev: dev::DevState::new(),
+            evolution: None,
+            evolve_pending: None,
+            player: None,
+            player_skills: [false; 5],
+            slowmo_t: 0.0,
+            terrain: TerrainCache::new(),
+            last_obs: [0.0; tanksim::nn::INPUTS],
+            last_mouse: (0.0, 0.0),
             track_accum: 0.0,
             skill_fx_accum: 0.0,
         }
@@ -109,20 +148,30 @@ impl App {
         self.fx.clear();
         self.feed.clear();
         self.accum = 0.0;
-        self.hit_flash = [0.0; 8];
+        self.hit_flash = vec![0.0; self.world.tanks.len().max(16)];
         self.track_accum = 0.0;
-        self.hidden = vec![[0.0; HIDDEN]; 8];
-        self.outputs = vec![[0.0; OUTPUTS]; 8];
+        self.hidden = vec![[0.0; HIDDEN]; self.brains.len().max(8)];
+        self.outputs = vec![[0.0; OUTPUTS]; self.brains.len().max(8)];
+        self.player = None;
         self.banner = Some(Banner {
             title: "ROUND 01".to_string(),
             sub: format!(
-                "SECTOR {:04X}  ·  8 AUTONOMOUS UNITS DEPLOYED",
-                (seed & 0xFFFF) as u16
+                "{}  ·  8 AUTONOMOUS UNITS DEPLOYED",
+                map_kind_name(self.world.arena.kind)
             ),
             t: 3.4,
             max: 3.4,
             color: col(C_CYAN, 1.0),
         });
+    }
+
+    /// Effective simulation speed multiplier (dev time scale x slow-mo).
+    fn sim_scale(&self) -> f32 {
+        let mut s = self.speed;
+        if self.slowmo_t > 0.0 {
+            s *= 0.25;
+        }
+        s
     }
 
     fn update(&mut self, dt: f32) {
@@ -144,32 +193,139 @@ impl App {
             }
         }
         self.feed.retain(|e| self.clock - e.t < 6.5);
+        if self.slowmo_t > 0.0 {
+            self.slowmo_t = (self.slowmo_t - dt).max(0.0);
+        }
+        self.camera.update(dt);
 
         self.handle_input();
+        // Dev panel interactions that need held-button state (sliders).
+        dev::handle_drag(self);
 
         if !self.started || self.paused {
             return;
         }
 
-        self.accum += dt * self.speed as f32;
+        // Camera follow target.
+        if let Some(id) = self.focus {
+            if self.camera.mode != CamMode::Free {
+                self.camera.follow = self.world.tanks[id].pos;
+            }
+        }
+
+        // Player driving: build the control each frame from live input state.
+        if let Some(pid) = self.player {
+            if self.world.tanks[pid].alive {
+                self.build_player_control(pid);
+            } else {
+                self.world.tanks[pid].control = Control::IDLE;
+            }
+        }
+
+        self.accum += dt * self.sim_scale();
         let mut steps = 0;
-        while self.accum >= TICK && steps < 24 {
+        while self.accum >= TICK && steps < 48 {
             self.simulate_tick();
             self.accum -= TICK;
             steps += 1;
         }
-        if steps >= 24 {
+        if steps >= 48 {
             self.accum = 0.0;
         }
         if steps > 0 {
             self.process_events();
         }
 
-        self.track_accum += dt * self.speed as f32;
+        // Live evolution: burn a hidden-battle budget in the background.
+        if self.dev.evolve_enabled {
+            if self.evolution.is_none() {
+                let brains = self.brains.clone();
+                self.evolution =
+                    Some(Evolution::new(brains, ((get_time() * 1000.0) as u64) ^ 0xE00));
+                self.evolution.as_mut().unwrap().generation = self.dev.evolve_start_gen;
+            }
+            let mut applied = false;
+            if let Some(evo) = self.evolution.as_mut() {
+                let gen_done = evo.advance(EVO_BUDGET);
+                if gen_done {
+                    self.evolve_pending = Some(evo.population().to_vec());
+                    self.dev.evolve_start_gen = evo.generation;
+                    if evo.generation % 2 == 0 {
+                        if let Ok(json) = serde_json::to_string(&evo.pack()) {
+                            tanksim::evolve::save_evolved_state(&json);
+                        }
+                    }
+                    applied = true;
+                }
+            }
+            if applied {
+                if let Some(evo) = self.evolution.as_ref() {
+                    self.fx.float(
+                        self.world.tanks[0].pos + Vec2::new(0.0, -30.0),
+                        &format!("GEN {} EVOLVED", evo.generation),
+                        col(C_GREEN, 1.0),
+                        10.0,
+                    );
+                }
+            }
+        } else if self.evolution.is_some() {
+            // Pausing evolution stops the hidden battle but keeps progress.
+            self.evolution.as_mut().unwrap().running = false;
+        }
+
+        self.track_accum += dt * self.sim_scale();
         if self.track_accum >= 0.055 {
             self.track_accum = 0.0;
             self.sample_tracks();
         }
+    }
+
+    /// Translate live keyboard/mouse state into a Control for the player tank.
+    fn build_player_control(&mut self, pid: usize) {
+        let t = &self.world.tanks[pid];
+        let throttle = if is_key_down(KeyCode::W) {
+            1.0
+        } else if is_key_down(KeyCode::S) {
+            -1.0
+        } else {
+            0.0
+        };
+        let steer = if is_key_down(KeyCode::D) {
+            1.0
+        } else if is_key_down(KeyCode::A) {
+            -1.0
+        } else {
+            0.0
+        };
+        // Aim turret at the cursor (design space -> world space).
+        let p = Painter::new();
+        let (mx, my) = mouse_position();
+        let view = View::new(&self.camera, Vec2::ZERO);
+        let m = view.world((mx - p.ox) / p.s, (my - p.oy) / p.s);
+        let aim = wrap_pi((m - t.pos).angle() - t.turret_ang);
+        let turret = (aim * 3.0).clamp(-1.0, 1.0);
+        let fire = is_mouse_button_down(MouseButton::Left);
+        let mut skills = self.player_skills;
+        for k in 0..5 {
+            let key = match k {
+                0 => KeyCode::Key1,
+                1 => KeyCode::Key2,
+                2 => KeyCode::Key3,
+                3 => KeyCode::Key4,
+                _ => KeyCode::Key5,
+            };
+            if is_key_pressed(key) {
+                skills[k] = true;
+            }
+        }
+        self.player_skills = [false; 5];
+        self.world.tanks[pid].control = Control {
+            throttle,
+            steer,
+            turret,
+            fire,
+            skills,
+        };
     }
 
     fn simulate_tick(&mut self) {
@@ -181,6 +337,10 @@ impl App {
             fx,
             sfx,
             skill_fx_accum,
+            player,
+            dev,
+            last_obs,
+            focus,
             ..
         } = self;
         *skill_fx_accum += TICK;
@@ -191,6 +351,9 @@ impl App {
         for i in 0..world.tanks.len() {
             let brain = world.tanks[i].brain;
             let alive = world.tanks[i].alive;
+            if Some(i) == *player {
+                continue; // driven by the human this frame
+            }
             let Some(b) = brain else {
                 continue;
             };
@@ -203,6 +366,9 @@ impl App {
             }
             let mut obs = [0.0f32; INPUTS];
             world.observe_tank(i, &mut obs);
+            if dev.show_observations && *focus == Some(i) {
+                *last_obs = obs;
+            }
             brains[b].forward(&obs, &mut hidden[b], &mut outputs[b]);
             world.tanks[i].control = Control::from_outputs(&outputs[b]);
         }
@@ -224,9 +390,9 @@ impl App {
                 if t.emp_t > 0.0 {
                     fx.skill_ring(t.pos, Color::new(0.62, 0.75, 1.0, 0.8), 2);
                     if let Some(sfx) = sfx.as_mut() {
-                        let v =
-                            (1.0 - center.dist(t.pos) / (tanksim::WORLD_W * 0.95)).clamp(0.14, 1.0)
-                                * 0.12;
+                        let v = (1.0 - center.dist(t.pos) / (tanksim::WORLD_W * 0.95))
+                            .clamp(0.14, 1.0)
+                            * 0.12;
                         sfx.play(SfxKind::Ui, v);
                     }
                 }
@@ -268,7 +434,9 @@ impl App {
                 Event::Hit { tank, pos, .. } => {
                     let c = tank_color(tank);
                     self.fx.hit(pos, c);
-                    self.hit_flash[tank] = 1.0;
+                    if tank < self.hit_flash.len() {
+                        self.hit_flash[tank] = 1.0;
+                    }
                     let v = self.volume_at(pos) * 0.5;
                     if let Some(sfx) = &mut self.sfx {
                         sfx.play(SfxKind::Hit, v);
@@ -288,6 +456,9 @@ impl App {
                 } => {
                     self.fx.explosion(pos, tank_color(victim));
                     self.fx.add_shake(6.0);
+                    if self.dev.slowmo {
+                        self.slowmo_t = 0.35;
+                    }
                     self.feed.push(FeedEntry {
                         killer,
                         victim,
@@ -298,7 +469,7 @@ impl App {
                     }
                     self.fx.float(
                         pos + Vec2::new(0.0, -8.0),
-                        &format!("{} DOWN", CALLSIGNS[victim]),
+                        &format!("{} DOWN", callsign(victim)),
                         tank_color(victim),
                         9.5,
                     );
@@ -309,6 +480,13 @@ impl App {
                 }
                 Event::Spark { pos } => {
                     self.fx.spark(pos);
+                }
+                Event::Splash { pos } => {
+                    self.fx.splash(pos);
+                    let v = self.volume_at(pos) * 0.18;
+                    if let Some(sfx) = &mut self.sfx {
+                        sfx.play(SfxKind::Brick, v);
+                    }
                 }
                 Event::Evade { tank, pos } => {
                     self.fx.float(
@@ -371,7 +549,22 @@ impl App {
                 }
                 Event::BrickBroken { pos } => {
                     self.fx.brick(pos, true);
+                    self.terrain.dirty = true;
                     let v = self.volume_at(pos) * 0.4;
+                    if let Some(sfx) = &mut self.sfx {
+                        sfx.play(SfxKind::Brick, v);
+                    }
+                }
+                Event::RubbleHit { pos } => {
+                    self.fx.rubble(pos, false);
+                    if let Some(sfx) = &mut self.sfx {
+                        sfx.play(SfxKind::Brick, 0.22);
+                    }
+                }
+                Event::RubbleBroken { pos } => {
+                    self.fx.rubble(pos, true);
+                    self.terrain.dirty = true;
+                    let v = self.volume_at(pos) * 0.32;
                     if let Some(sfx) = &mut self.sfx {
                         sfx.play(SfxKind::Brick, v);
                     }
@@ -382,14 +575,35 @@ impl App {
                         sfx.play(SfxKind::Spawn, 0.3);
                     }
                 }
-                Event::RoundStart { round, map_seed } => {
+                Event::RoundStart { round, map_seed, map_kind } => {
                     self.fx.clear();
-                    self.hit_flash = [0.0; 8];
+                    self.hit_flash = vec![0.0; self.world.tanks.len().max(16)];
+                    self.terrain.dirty = true;
+                    // Adopt evolved brains at the round boundary.
+                    let evo_note = if let Some(pending) = self.evolve_pending.take() {
+                        self.brains = pending;
+                        self.hidden = vec![[0.0; HIDDEN]; self.brains.len().max(8)];
+                        self.outputs = vec![[0.0; OUTPUTS]; self.brains.len().max(8)];
+                        let g = self.dev.evolve_start_gen;
+                        format!("  ·  EVOLUTION GEN {} APPLIED", g)
+                    } else {
+                        String::new()
+                    };
+                    let kind_name = match map_kind {
+                        0 => "CENTRAL KEEP",
+                        1 => "BASTION CROSS",
+                        2 => "RUINED STREETS",
+                        3 => "TALL MEADOW",
+                        4 => "RIVER CROSSING",
+                        _ => "UNKNOWN",
+                    };
                     self.banner = Some(Banner {
                         title: format!("ROUND {:02}", round),
                         sub: format!(
-                            "SECTOR {:04X}  ·  8 AUTONOMOUS UNITS DEPLOYED",
-                            (map_seed & 0xFFFF) as u16
+                            "{}  ·  SECTOR {:04X}  ·  8 AUTONOMOUS UNITS{}",
+                            kind_name,
+                            (map_seed & 0xFFFF) as u16,
+                            evo_note
                         ),
                         t: 3.2,
                         max: 3.2,
@@ -398,7 +612,10 @@ impl App {
                 }
                 Event::RoundEnd { winner } => {
                     let (title, color) = match winner {
-                        Some(w) => (format!("{} TAKES THE SECTOR", CALLSIGNS[w]), tank_color(w)),
+                        Some(w) => (
+                            format!("{} TAKES THE SECTOR", callsign(w)),
+                            tank_color(w),
+                        ),
                         None => ("SECTOR TIME EXPIRED".to_string(), col(C_ORANGE, 1.0)),
                     };
                     self.banner = Some(Banner {
@@ -427,13 +644,95 @@ impl App {
             return;
         }
 
+        // --- keyboard shortcuts (developer-grade) ---------------------------
+        if is_key_pressed(KeyCode::GraveAccent) {
+            self.dev.open = !self.dev.open;
+            self.click_sound();
+        }
+        if is_key_pressed(KeyCode::Z) {
+            self.camera.cycle();
+            self.click_sound();
+        }
+        if is_key_pressed(KeyCode::V) {
+            self.dev.show_all_vision = !self.dev.show_all_vision;
+        }
+        if is_key_pressed(KeyCode::G) {
+            self.spawn_tank_at_cursor();
+        }
+        if is_key_pressed(KeyCode::K) {
+            if let Some(f) = self.focus {
+                self.world.tanks[f].alive = false;
+                self.world.tanks[f].deaths += 1;
+                self.world.tanks[f].respawn_timer = self.world.tuning.respawn_delay;
+                self.world.tanks[f].vel = Vec2::ZERO;
+            }
+        }
+        if is_key_pressed(KeyCode::P) {
+            let next = match self.player {
+                Some(i) => {
+                    let _ = i;
+                    None
+                }
+                None => Some(self.focus.unwrap_or(0)),
+            };
+            if let Some(pid) = next {
+                self.focus = Some(pid);
+            }
+            self.player = next;
+            if self.player.is_some() {
+                self.camera.mode = CamMode::Focus;
+            }
+        }
+        if is_key_pressed(KeyCode::Period) && self.paused {
+            // Frame-step while paused.
+            self.simulate_tick();
+            self.process_events();
+        }
+
+        // Wheel zoom in free mode.
+        let (wheel, _) = mouse_wheel();
+        if wheel.abs() > 0.01 {
+            match self.camera.mode {
+                CamMode::Free => {
+                    self.camera.free_zoom = (self.camera.free_zoom * (1.0 + wheel * 0.0012))
+                        .clamp(0.55, 3.4);
+                }
+                _ => {}
+            }
+        }
+
+        // Free camera pan with right button drag.
+        if self.camera.mode == CamMode::Free && is_mouse_button_down(MouseButton::Right) {
+            let (mx, my) = mouse_position();
+            let dx = (mx - self.last_mouse.0) / p.s / View::new(&self.camera, Vec2::ZERO).scale;
+            let dy = (my - self.last_mouse.1) / p.s / View::new(&self.camera, Vec2::ZERO).scale;
+            self.camera.free_center.x = (self.camera.free_center.x - dx)
+                .clamp(0.0, tanksim::WORLD_W);
+            self.camera.free_center.y = (self.camera.free_center.y - dy)
+                .clamp(0.0, tanksim::WORLD_H);
+        }
+        let (mx, my) = mouse_position();
+        self.last_mouse = (mx, my);
+
         let (mx, my) = mouse_position();
         let bx = (mx - p.ox) / p.s;
         let by = (my - p.oy) / p.s;
         let click = is_mouse_button_pressed(MouseButton::Left);
 
+        // Dev panel first: it swallows actual clicks inside its own frame.
+        if self.dev.open && click {
+            if dev::handle_click(self, bx, by) {
+                return;
+            }
+        }
+
         if click {
             let m = macroquad::prelude::Vec2::new(bx, by);
+            if self.player.is_some() {
+                // While piloting, the left button fires the gun; keep the dev
+                // panel usable but skip the other HUD buttons.
+                return;
+            }
             if ui::pause_rect().contains(m) {
                 self.paused = !self.paused;
                 self.click_sound();
@@ -441,9 +740,9 @@ impl App {
             }
             if ui::speed_rect().contains(m) {
                 self.speed = match self.speed {
-                    1 => 2,
-                    2 => 4,
-                    _ => 1,
+                    1.0 => 2.0,
+                    2.0 => 4.0,
+                    _ => 1.0,
                 };
                 self.click_sound();
                 return;
@@ -461,7 +760,7 @@ impl App {
                 self.click_sound();
                 return;
             }
-            for i in 0..8 {
+            for i in 0..self.world.tanks.len() {
                 if ui::card_rect(i).contains(m) {
                     self.focus = if self.focus == Some(i) { None } else { Some(i) };
                     self.click_sound();
@@ -470,15 +769,14 @@ impl App {
             }
             if bx >= ARENA_X && bx <= ARENA_X + ARENA_W && by >= ARENA_Y && by <= ARENA_Y + ARENA_H
             {
-                let view = View::new(Vec2::ZERO);
-                let wx = (bx - view.ox) / view.scale;
-                let wy = (by - view.oy) / view.scale;
+                let view = View::new(&self.camera, Vec2::ZERO);
+                let w = view.world(bx, by);
                 let mut best: Option<(usize, f32)> = None;
                 for (i, t) in self.world.tanks.iter().enumerate() {
                     if !t.alive {
                         continue;
                     }
-                    let d = t.pos.dist(Vec2::new(wx, wy));
+                    let d = t.pos.dist(w);
                     if d < 58.0 && best.map(|b| d < b.1).unwrap_or(true) {
                         best = Some((i, d));
                     }
@@ -496,9 +794,9 @@ impl App {
         }
         if is_key_pressed(KeyCode::F) {
             self.speed = match self.speed {
-                1 => 2,
-                2 => 4,
-                _ => 1,
+                1.0 => 2.0,
+                2.0 => 4.0,
+                _ => 1.0,
             };
         }
         if is_key_pressed(KeyCode::R) {
@@ -523,10 +821,74 @@ impl App {
             KeyCode::Key8,
         ];
         for (i, k) in keys.iter().enumerate() {
-            if is_key_pressed(*k) {
+            if is_key_pressed(*k) && self.player.is_none() {
                 self.focus = if self.focus == Some(i) { None } else { Some(i) };
             }
         }
+    }
+
+    /// Dev helper: drop a fresh neural tank at the cursor.
+    fn spawn_tank_at_cursor(&mut self) {
+        if self.world.tanks.len() >= 10 {
+            self.fx
+                .float(self.world.tanks[0].pos, "MAX UNITS", col(C_RED, 1.0), 10.0);
+            return;
+        }
+        let p = Painter::new();
+        let (mx, my) = mouse_position();
+        let view = View::new(&self.camera, Vec2::ZERO);
+        let w = view.world((mx - p.ox) / p.s, (my - p.oy) / p.s);
+        let pos = Vec2::new(
+            w.x.clamp(60.0, tanksim::WORLD_W - 60.0),
+            w.y.clamp(60.0, tanksim::WORLD_H - 60.0),
+        );
+        if self.world.arena.blocks_tank_at(pos.x, pos.y) {
+            self.fx.float(pos, "BLOCKED", col(C_RED, 1.0), 10.0);
+            return;
+        }
+        let id = self.world.tanks.len();
+        let brain_idx = id % self.brains.len().max(1);
+        let facing = (Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5) - pos).angle();
+        let t = tanksim::Tank {
+            id,
+            brain: Some(brain_idx),
+            pos,
+            vel: Vec2::ZERO,
+            body_ang: facing,
+            turret_ang: facing,
+            hp: self.world.tuning.tank_hp,
+            alive: true,
+            respawn_timer: 0.0,
+            shield: self.world.tuning.spawn_shield,
+            cooldown: 0.0,
+            kills: 0,
+            deaths: 0,
+            shots: 0,
+            hits: 0,
+            evades: 0,
+            dmg_dealt: 0.0,
+            dmg_taken: 0.0,
+            track_phase: 0.0,
+            fire_anim: 0.0,
+            control: Control::IDLE,
+            spawn_index: 0,
+            alive_time: 0.0,
+            color_index: id,
+            skill_cd: [0.0; tanksim::SKILL_COUNT],
+            skill_t: [0.0; tanksim::SKILL_COUNT],
+            emp_t: 0.0,
+            skill_uses: [0; tanksim::SKILL_COUNT],
+            prev_control: Control::IDLE,
+            hit_dir: 0.0,
+            hit_t: 0.0,
+            mem_seen_ang: [0.0; 2],
+            mem_seen_age: [tanksim::SEEN_MEM; 2],
+        };
+        self.world.tanks.push(t);
+        self.hit_flash.push(0.0);
+        self.hidden.push([0.0; HIDDEN]);
+        self.outputs.push([0.0; OUTPUTS]);
+        self.fx.respawn(pos, tank_color(id));
     }
 
     fn click_sound(&mut self) {
@@ -535,7 +897,7 @@ impl App {
         }
     }
 
-    fn draw(&self) {
+    fn draw(&mut self) {
         let p = Painter::new();
         clear_background(col(C_BG, 1.0));
         // ambient light
@@ -544,12 +906,6 @@ impl App {
             BASE_H * 0.52,
             760.0,
             Color::new(0.06, 0.3, 0.4, 0.035),
-        );
-        p.circle(
-            ARENA_X + ARENA_W * 0.5,
-            ARENA_Y + ARENA_H * 0.5,
-            420.0,
-            Color::new(0.08, 0.35, 0.45, 0.02),
         );
 
         let shake = if self.started {
@@ -561,12 +917,19 @@ impl App {
         } else {
             Vec2::ZERO
         };
-        let view = View::new(shake);
+        // Terrain cache rebuilds when the map or its bricks changed.
+        if self.terrain.dirty || !self.terrain.built {
+            render::rebuild_terrain_cache(self, &p);
+        }
+        let view = View::new(&self.camera, shake);
         render::draw_arena(self, &p, &view);
         if self.paused && self.started {
             ui::draw_pause_overlay(self, &p);
         }
         ui::draw_hud(self, &p);
+        if self.dev.open {
+            dev::draw(self, &p);
+        }
         if !self.started {
             ui::draw_intro(self, &p);
         }
@@ -585,20 +948,94 @@ fn window_conf() -> Conf {
     }
 }
 
+fn map_kind_name(kind: tanksim::MapKind) -> &'static str {
+    kind.name()
+}
+
+/// Snapshot the currently fielded brains as a serializable pack.
+pub fn pack_now(app: &App) -> BrainPack {
+    BrainPack {
+        meta: BrainMeta {
+            version: 4,
+            generations: app.dev.evolve_start_gen,
+            population: app.brains.len(),
+            params: tanksim::nn::PARAMS,
+            inputs: INPUTS,
+            hidden: HIDDEN,
+            outputs: OUTPUTS,
+            note: format!(
+                "Manual snapshot of the live battle brains ({} fielded).",
+                app.brains.len()
+            ),
+        },
+        fitness: vec![0.0; app.brains.len()],
+        brains: app.brains.clone(),
+    }
+}
+
+fn callsign(i: usize) -> &'static str {
+    CALLSIGNS[i % CALLSIGNS.len()]
+}
+
 #[macroquad::main(window_conf)]
 async fn main() {
     let fonts = Fonts::load();
     let sfx = Sfx::load().await;
-    let pack: BrainPack = serde_json::from_str(include_str!(concat!(
+    let factory: BrainPack = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../assets/weights.json"
     )))
     .expect("embedded trained brains");
+    // Continual live evolution: resume a persisted population if present.
+    let mut pack = factory;
+    if let Some(text) = tanksim::evolve::load_evolved_state() {
+        if let Ok(evolved) = serde_json::from_str::<BrainPack>(&text) {
+            if evolved.brains.len() == 8
+                && evolved.brains[0].is_valid()
+                && evolved.meta.inputs == INPUTS
+                && evolved.meta.outputs == OUTPUTS
+            {
+                pack = evolved;
+            }
+        }
+    }
     let mut app = App::new(fonts, sfx, pack);
+    // Debug harness (headless verification): auto-start and dump screenshots.
+    let autostart = std::env::var("NTA_AUTOSTART").is_ok();
+    let shot_dir = std::env::var("NTA_SHOT_DIR").ok();
+    let mut shot_timer = 0.0f32;
+    let mut shot_index = 0u32;
+    const SHOT_COUNT: u32 = 10;
+    const SHOT_EVERY: f32 = 2.5;
+    if autostart {
+        app.start();
+    }
     loop {
         let dt = get_frame_time().clamp(0.0001, 0.05);
         app.update(dt);
         app.draw();
+        if let Some(dir) = &shot_dir {
+            shot_timer += dt;
+            if shot_timer >= SHOT_EVERY && shot_index < SHOT_COUNT {
+                shot_timer = 0.0;
+                let img = get_screen_data();
+                let path = format!("{}/shot_{:02}.ppm", dir, shot_index);
+                let mut out: Vec<u8> = format!("P6\n{} {}\n255\n", img.width, img.height)
+                    .into_bytes();
+                out.reserve(img.bytes.len());
+                for px in img.bytes.chunks(4) {
+                    out.push(px[0]);
+                    out.push(px[1]);
+                    out.push(px[2]);
+                }
+                let _ = std::fs::write(&path, out);
+                shot_index += 1;
+            }
+            if shot_index >= SHOT_COUNT {
+                // Verification run complete.
+                break;
+            }
+        }
         next_frame().await;
     }
 }

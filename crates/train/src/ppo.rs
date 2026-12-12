@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tanksim::nn::{gauss, Brain, BrainMeta, BrainPack, HIDDEN, INPUTS, OUTPUTS};
 use tanksim::*;
+use tanksim::{enemy_sight, Sight, Tile};
 
 pub const AGENTS: usize = 8;
 const SCRIPTED_OPPONENTS: usize = 2;
@@ -519,11 +520,40 @@ fn collect_focal(
             let after = &world.tanks[0];
             let died = after.deaths > before.deaths;
             let mut reward = 0.0025;
-            reward += 0.060 * (after.dmg_dealt - before.dmg_dealt);
+            let dmg_dealt = after.dmg_dealt - before.dmg_dealt;
+            let hits = after.hits - before.hits;
+            reward += 0.060 * dmg_dealt;
             reward -= 0.030 * (after.dmg_taken - before.dmg_taken);
             reward += 14.0 * (after.kills - before.kills) as f32;
-            reward += 0.35 * (after.hits - before.hits) as f32;
+            reward += 0.35 * hits as f32;
             reward -= 0.006 * (after.shots - before.shots) as f32;
+            // --- tactical bonuses (v4) ------------------------------------
+            // Flank strike: damage landed on a target whose turret is not
+            // pointed back at us is worth extra (attack the unprepared).
+            if dmg_dealt > 0.0 || hits > 0 {
+                if let Some((_, eid)) = nearest_visible(&world, after) {
+                    let enemy = &world.tanks[eid];
+                    let aim_on_us =
+                        wrap_pi((after.pos - enemy.pos).angle() - enemy.turret_ang).abs();
+                    if aim_on_us > 1.05 {
+                        reward += 0.012 * dmg_dealt;
+                    }
+                }
+                // Ambush: scoring hits from inside tall grass.
+                if matches!(
+                    world
+                        .arena
+                        .get((after.pos.x / 32.0) as i32, (after.pos.y / 32.0) as i32),
+                    Tile::Grass,
+                ) {
+                    reward += 0.10 * hits as f32;
+                }
+                // Counter-battery: hitting back while our damage-direction
+                // memory is still hot (recently shot by someone).
+                if after.hit_t > 0.0 {
+                    reward += 0.12 * hits as f32;
+                }
+            }
             if died {
                 reward -= 6.0;
             } else {
@@ -582,6 +612,22 @@ fn collect_focal(
                         }
                     }
                 }
+                // Concealment discipline: sitting in tall grass while an
+                // enemy is watching but *not* aiming at us earns a trickle.
+                // (Small enough that it cannot beat actually fighting.)
+                if matches!(
+                    world.arena.get((after.pos.x / 32.0) as i32, (after.pos.y / 32.0) as i32),
+                    Tile::Grass,
+                ) {
+                    if let Some((_, eid)) = nearest_visible(&world, after) {
+                        let enemy = &world.tanks[eid];
+                        let aim_on_us =
+                            wrap_pi((after.pos - enemy.pos).angle() - enemy.turret_ang).abs();
+                        if aim_on_us > 0.6 {
+                            reward += 0.0008;
+                        }
+                    }
+                }
             }
             batch.push(Step {
                 obs,
@@ -596,6 +642,31 @@ fn collect_focal(
     if let Some(last) = batch.last_mut() {
         last.done = true;
     }
+}
+
+/// Nearest enemy the focal tank can currently see (any sight level).
+fn nearest_visible(world: &World, tank: &Tank) -> Option<(f32, usize)> {
+    let mut best: Option<(f32, usize)> = None;
+    for (j, other) in world.tanks.iter().enumerate() {
+        if j == tank.id || !other.alive {
+            continue;
+        }
+        if enemy_sight(
+            &world.arena,
+            &world.smokes,
+            world.tuning.smoke_radius,
+            tank,
+            other,
+        ) == Sight::Blind
+        {
+            continue;
+        }
+        let d = (other.pos - tank.pos).len();
+        if best.map(|(bd, _)| d < bd).unwrap_or(true) {
+            best = Some((d, j));
+        }
+    }
+    best
 }
 
 fn shaping(world: &World, tank: &Tank, id: usize) -> f32 {
@@ -1155,7 +1226,7 @@ fn save_pack(policies: &[Policy], fitness: &[f32], iterations: u32, score: f32, 
     });
     let pack = BrainPack {
         meta: BrainMeta {
-            version: 3,
+            version: 4,
             generations: iterations,
             population: policies.len(),
             params: tanksim::PARAMS,

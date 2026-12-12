@@ -21,18 +21,60 @@
         <span class="ring r2"></span>
         <span class="core"></span>
       </div>
-      <div class="kicker">TACTICAL NEURAL SIMULATION</div>
+      <div class="kicker">EPIC NEURAL WARFARE</div>
       <h1>NEURAL TANK ARENA</h1>
       <div class="rule"><i></i><span></span><i></i></div>
       <p class="sub">EIGHT TANKS&nbsp;&nbsp;·&nbsp;&nbsp;EIGHT BRAINS&nbsp;&nbsp;·&nbsp;&nbsp;ZERO HUMANS</p>
       <div class="progress"><div class="bar"></div></div>
       <div class="status">CALIBRATING NEURAL CORES</div>
-      <div class="meta">RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGE</div>
+      <div class="meta">RUST / WEBASSEMBLYRUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;·RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;5 TERRAIN ARCHETYPESRUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;·RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;LIVE SELF-EVOLUTIONRUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;·RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;RUST / WEBASSEMBLY&nbsp;&nbsp;·&nbsp;&nbsp;TIERED CONE VISION&nbsp;&nbsp;·&nbsp;&nbsp;FIVE NEURAL SKILLS&nbsp;&nbsp;·&nbsp;&nbsp;CLOUDFLARE EDGEnbsp;PILOT A TANK</div>
     </div>
     <div class="corners"><i></i><i></i><i></i><i></i></div>
   </div>
 
   <script src="./mq_js_bundle.js"></script>
+  <script>
+    // --- Neural Tank Arena persistence plugin for miniquad ---------------
+    // Exposes localStorage (and a JSON download) to the wasm module through
+    // the official miniquad plugin interface. Backs the live self-evolution.
+    (function () {
+      if (typeof miniquad_add_plugin !== "function") return;
+      var KEY = "nta_evolved_v4";
+      function decode(ptr, len) {
+        return new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+      }
+      miniquad_add_plugin({
+        register_plugin: function (importObject) {
+          importObject.env.nta_save = function (ptr, len) {
+            try { localStorage.setItem(KEY, decode(ptr, len)); } catch (e) { console.warn(e); }
+          };
+          importObject.env.nta_load = function (ptr, cap) {
+            var s;
+            try { s = localStorage.getItem(KEY); } catch (e) { s = null; }
+            if (s == null) return -1;
+            var bytes = new TextEncoder().encode(s);
+            if (bytes.length > cap) return -2;
+            new Uint8Array(wasm_memory.buffer, ptr, bytes.length).set(bytes);
+            return bytes.length;
+          };
+          importObject.env.nta_clear = function () {
+            try { localStorage.removeItem(KEY); } catch (e) {}
+          };
+          importObject.env.nta_export = function (ptr, len) {
+            try {
+              var blob = new Blob([decode(ptr, len)], { type: "application/json" });
+              var url = URL.createObjectURL(blob);
+              var a = document.createElement("a");
+              a.href = url;
+              a.download = "neural-tank-arena-brains.json";
+              a.click();
+              setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+            } catch (e) { console.warn(e); }
+          };
+        },
+      });
+    })();
+  </script>
   <script>
     (function () {
       var t0 = performance.now();

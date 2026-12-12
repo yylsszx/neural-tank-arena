@@ -1,14 +1,17 @@
 use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
 
-pub const INPUTS: usize = 68;
-pub const HIDDEN: usize = 96;
+pub const INPUTS: usize = 94;
+pub const HIDDEN: usize = 144;
 pub const OUTPUTS: usize = 9;
 pub const PARAMS: usize = INPUTS * HIDDEN + HIDDEN + HIDDEN * OUTPUTS + OUTPUTS;
 
-/// A deliberately tiny fully-connected policy network: 68 -> 96 -> 9.
+/// A deliberately tiny fully-connected policy network: 94 -> 144 -> 9.
 /// One instance drives exactly one tank. Outputs are throttle, steer, turret,
-/// fire plus one gate per combat skill (dash/shield/repair/smoke/EMP).
+/// fire plus one gate per combat skill (dash/shield/repair/smoke/EMP). The
+/// input block carries temporal memory (previous action, last-seen contacts,
+/// damage direction) so the feed-forward net can still plan like a
+/// recurrent one.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Brain {
     pub w1: Vec<f32>,

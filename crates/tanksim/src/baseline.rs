@@ -1,4 +1,4 @@
-use crate::arena::{WORLD_H, WORLD_W};
+use crate::arena::{Tile, WORLD_H, WORLD_W};
 use crate::math::{wrap_pi, Vec2};
 use crate::sensors::{enemy_sight, Sight, BULLET_VIEW};
 use crate::tank::{Control, Tank, BULLET_SPEED, FIRE_COOLDOWN, MAX_SPEED, SKILL_COUNT};
@@ -6,11 +6,12 @@ use crate::world::World;
 
 /// A hand-coded tactical sparring partner used only while training. It aims
 /// with lead, holds a preferred engagement band, circle-strafes, breaks
-/// perpendicular to incoming shells, uses walls for clearance and retreats
-/// when badly damaged. Like the neural policy it only reacts to enemies it
-/// can actually see (turret cone + occlusion) and shells that are perceived
-/// within the cone, and it demonstrates a simple scan-and-regroup behaviour
-/// while no enemy is visible. The shipped game contains only neural tanks.
+/// perpendicular to incoming shells, keeps out of water and off hard cover,
+/// retreats into tall grass when badly hurt, and lurks in grass ambushes
+/// when healthy and unseen. Like the neural policy it only reacts to enemies
+/// it can actually see (turret cone + occlusion, grass and smoke included)
+/// and shells that are perceived within the cone. The shipped game contains
+/// only neural tanks.
 pub fn scripted_control(world: &World, id: usize) -> Control {
     let tank: &Tank = &world.tanks[id];
     if !tank.alive {
@@ -23,7 +24,14 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
         if i == id || !other.alive {
             continue;
         }
-        if enemy_sight(world, tank, other) == Sight::Blind {
+        if enemy_sight(
+            arena,
+            &world.smokes,
+            world.tuning.smoke_radius,
+            tank,
+            other,
+        ) == Sight::Blind
+        {
             continue;
         }
         let d = (other.pos - tank.pos).len();
@@ -32,16 +40,31 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
             nearest = Some(i);
         }
     }
+    let self_in_grass = matches!(
+        arena.get((tank.pos.x / 32.0) as i32, (tank.pos.y / 32.0) as i32),
+        Tile::Grass,
+    );
     let Some(eid) = nearest else {
-        // Nothing visible: scan with hull and turret while drifting towards
-        // the arena centre so contacts get re-acquired quickly.
+        // Nothing visible. Hidden and healthy? Sit in the meadow and wait for
+        // someone to walk into the kill zone (ambush discipline).
+        if self_in_grass && tank.hp > 55.0 {
+            return Control {
+                throttle: 0.0,
+                steer: 0.0,
+                turret: 0.55,
+                fire: false,
+                skills: [false; SKILL_COUNT],
+            };
+        }
+        // Otherwise scan with hull and turret while drifting towards the
+        // arena centre so contacts get re-acquired quickly.
         let center = Vec2::new(WORLD_W * 0.5, WORLD_H * 0.5);
         let to_c = center - tank.pos;
         let want = wrap_pi(to_c.angle() + (id as f32 * 0.6).sin() * 0.35);
         let err = wrap_pi(want - tank.body_ang);
         let steer = (err * 2.2).clamp(-1.0, 1.0);
         let turret = 0.85;
-        let fwd = arena.ray(tank.pos, Vec2::from_angle(tank.body_ang), 200.0);
+        let fwd = arena.ray_tank(tank.pos, Vec2::from_angle(tank.body_ang), 200.0);
         let throttle = if fwd < 70.0 { -0.45 } else { 0.55 };
         return Control {
             throttle,
@@ -62,7 +85,7 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
     let aim_err = wrap_pi((aim - tank.pos).angle() - tank.turret_ang);
     let turret = (aim_err * 2.8).clamp(-1.0, 1.0);
     let line_clear = {
-        let d = arena.ray(
+        let d = arena.ray_bullet(
             tank.pos + Vec2::from_angle(tank.turret_ang) * 20.0,
             Vec2::from_angle(tank.turret_ang),
             dist,
@@ -143,14 +166,14 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
         if urgency > 0.75 {
             throttle = 1.0;
         }
-        // Hard wall/edge avoidance: find the side with more clearance.
-        // Only the eight body-frame rays exposed to the policy are used here.
-        let fwd = arena.ray(tank.pos, Vec2::from_angle(tank.body_ang), 240.0);
+        // Hard wall/edge avoidance: find the side with more clearance. Water
+        // counts as an obstacle for hulls, grass does not.
+        let fwd = arena.ray_tank(tank.pos, Vec2::from_angle(tank.body_ang), 240.0);
         if fwd < 95.0 {
-            let left = arena.ray(tank.pos, Vec2::from_angle(tank.body_ang - 0.7853982), 240.0)
-                + arena.ray(tank.pos, Vec2::from_angle(tank.body_ang - 1.5707964), 240.0);
-            let right = arena.ray(tank.pos, Vec2::from_angle(tank.body_ang + 0.7853982), 240.0)
-                + arena.ray(tank.pos, Vec2::from_angle(tank.body_ang + 1.5707964), 240.0);
+            let left = arena.ray_tank(tank.pos, Vec2::from_angle(tank.body_ang - 0.7853982), 240.0)
+                + arena.ray_tank(tank.pos, Vec2::from_angle(tank.body_ang - 1.5707964), 240.0);
+            let right = arena.ray_tank(tank.pos, Vec2::from_angle(tank.body_ang + 0.7853982), 240.0)
+                + arena.ray_tank(tank.pos, Vec2::from_angle(tank.body_ang + 1.5707964), 240.0);
             steer = if left > right { 1.0 } else { -1.0 };
             throttle = if fwd < 48.0 { -0.5 } else { 0.45 };
         }
@@ -175,6 +198,21 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
         throttle *= 0.7;
     }
 
+    // --- terrain tactics ----------------------------------------------------
+    // Ambush: healthy, hull hidden in tall grass and the contact is still
+    // far - slow down, stay in the meadow, keep the gun on the approach.
+    if self_in_grass && tank.hp > 60.0 && dist > 420.0 {
+        throttle = throttle.min(0.18);
+    }
+    // Retreat into cover: when badly hurt and a grass patch is nearby, bias
+    // the escape direction towards it.
+    if tank.hp < 40.0 {
+        if let Some(g) = nearest_grass(arena, tank.pos, 560.0) {
+            let e = wrap_pi((g - tank.pos).angle() - tank.body_ang);
+            steer = (steer * 0.3 + e.clamp(-1.0, 1.0) * 1.7).clamp(-1.0, 1.0);
+        }
+    }
+
     let _ = FIRE_COOLDOWN;
     let _ = MAX_SPEED;
     Control {
@@ -184,6 +222,32 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
         fire,
         skills: [false; SKILL_COUNT],
     }
+}
+
+/// Centre of the nearest grass tile group within `radius` of `from`.
+fn nearest_grass(arena: &crate::arena::Arena, from: Vec2, radius: f32) -> Option<Vec2> {
+    let tx = (from.x / 32.0) as i32;
+    let ty = (from.y / 32.0) as i32;
+    let span = (radius / 32.0) as i32;
+    let mut best: Option<(f32, Vec2)> = None;
+    for dy in -span..=span {
+        for dx in -span..=span {
+            let x = tx + dx;
+            let y = ty + dy;
+            if x <= 0 || y <= 0 || x >= crate::arena::MAP_W as i32 - 1 || y >= crate::arena::MAP_H as i32 - 1 {
+                continue;
+            }
+            if arena.get(x, y) != Tile::Grass {
+                continue;
+            }
+            let p = Vec2::new((x as f32 + 0.5) * 32.0, (y as f32 + 0.5) * 32.0);
+            let d = p.dist(from);
+            if best.map(|(bd, _)| d < bd).unwrap_or(true) {
+                best = Some((d, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 /// Returns (time-to-impact, signed lateral miss distance, bullet direction,
