@@ -407,6 +407,8 @@ pub fn run(cfg: &Config) {
                 "damage_taken": stats.dmg_taken / games,
                 "accuracy": acc,
                 "avg_distance": mean_dist,
+                "dodge": dodge_pct(&stats),
+                "evades": stats.evades / games,
                 "league": league.len(),
             }));
             if score > best_score {
