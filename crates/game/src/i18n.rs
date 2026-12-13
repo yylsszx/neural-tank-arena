@@ -273,3 +273,62 @@ pub const CALLSIGN_CN: [&str; 8] = [
     "星驰", "灵蛇", "回声", "玄鸦", "巨灵", "幽影", "玄璧", "焰羽",
 ];
 pub const WARDEN_CN: &str = "守卫";
+
+// ---- v8 season ladder + drivers ------------------------------------------------
+pub const LADDER_TITLE: Bi = Bi::new("演武天梯", "SEASON LADDER");
+pub const LADDER_SUB: Bi = Bi::new("跨回合 Elo · 存于此册页", "ELO ACROSS ROUNDS · PERSISTED IN THIS BROWSER");
+pub const ELO: Bi = Bi::new("天梯分", "ELO");
+pub const TIER: Bi = Bi::new("段位", "TIER");
+pub const WINS: Bi = Bi::new("胜", "WINS");
+pub const STREAK: Bi = Bi::new("连捷", "STREAK");
+pub const ROUNDS_N: Bi = Bi::new("历 {} 合", "ROUNDS {}");
+pub const ELO_HISTORY: Bi = Bi::new("天梯走势 · 近 {}", "ELO HISTORY · LAST {}");
+pub const EVO_FITNESS: Bi = Bi::new("演化适值 · 最佳/均值", "EVOLUTION FITNESS · BEST / AVG");
+pub const RESET_LADDER: Bi = Bi::new("重铸天梯", "RESET LADDER");
+pub const CLOSE: Bi = Bi::new("回阵", "CLOSE");
+pub const LADDER_EMPTY: Bi = Bi::new("尚无战绩 · 演武回合终了自入册", "NO ROUNDS RECORDED · THE LADDER FILLS AS BATTLES END");
+pub const LADDER_KEY: Bi = Bi::new("L 开天梯", "L LADDER PAGE");
+/// Tier ladder, low -> high (新卒 → 武圣 / RECRUIT → LEGEND).
+pub const TIERS: [Bi; 8] = [
+    Bi::new("新卒", "RECRUIT"),
+    Bi::new("百夫", "CENTURION"),
+    Bi::new("校尉", "CAPTAIN"),
+    Bi::new("都尉", "COMMANDER"),
+    Bi::new("裨将", "GENERAL"),
+    Bi::new("先锋", "VANGUARD"),
+    Bi::new("上将", "WARLORD"),
+    Bi::new("武圣", "LEGEND"),
+];
+/// 段位序 — tier index from an Elo rating.
+pub fn tier_index(elo: f32) -> usize {
+    match elo as i32 {
+        i if i >= 1700 => 7,
+        i if i >= 1600 => 6,
+        i if i >= 1500 => 5,
+        i if i >= 1400 => 4,
+        i if i >= 1300 => 3,
+        i if i >= 1200 => 2,
+        i if i >= 1100 => 1,
+        _ => 0,
+    }
+}
+/// Tier label for an Elo rating.
+pub fn tier_of(elo: f32) -> &'static Bi {
+    &TIERS[tier_index(elo)]
+}
+
+// ---- drivers (v8: who steers each hull) -----------------------------------------
+pub const DRIVER: Bi = Bi::new("驾式", "DRIVER");
+pub const DRIVER_ALL: Bi = Bi::new("全军驾式", "ALL UNITS");
+pub const DRIVER_FOCUS: Bi = Bi::new("焦点此车", "FOCUS UNIT");
+pub const D_NEURAL: Bi = Bi::new("神经", "NEURAL");
+pub const D_TACTICAL: Bi = Bi::new("战术", "TACTICAL");
+pub const D_HYBRID: Bi = Bi::new("融合", "HYBRID");
+pub const DRIVER_NOTE: Bi = Bi::new(
+    "融合式 = 神经走位 × 战术炮术与技能时机",
+    "HYBRID = NEURAL MOVEMENT × TACTICAL GUNNERY + SKILLS",
+);
+
+// ---- evolution strip (v8: on by default, visible in telemetry) ------------------
+pub const EVO_STRIP: Bi = Bi::new("天演 {} 代 · {} 战 · 局", "EVO GEN {} · {} BATTLES · MATCH");
+pub const EVO_NOTE_ON: Bi = Bi::new("天演进行中 · 每代完成自动入阵", "EVOLVING · NEW BRAINS ADOPTED EVERY GENERATION");

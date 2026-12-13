@@ -122,6 +122,14 @@ pub mod wid {
 
     // deck chrome
     pub const DK_CLOSE: u16 = 90;
+
+    // ladder page (v8)
+    pub const LAD_RESET: u16 = 110;
+    pub const LAD_CLOSE: u16 = 111;
+
+    // deck · UNITS tab drivers (v8)
+    pub const DK_DRV_ALL: u16 = 97;
+    pub const DK_DRV_FOCUS: u16 = 98;
 }
 
 const MAX_PRESS: usize = 320; // covers SLIDER9 + 1
@@ -443,6 +451,45 @@ pub fn chip_btn_bi(app: &mut App, p: &Painter, id: u16, r: Rect, cn: &str, en: &
 
 /// Toggle row with a glowing checkbox. Registers the whole row.
 /// Label is bilingual: CN lead + EN caption inline.
+/// Same chrome as row_btn but with runtime-built labels (driver states are
+/// formatted at draw time, so they cannot live in the static Bi table).
+pub fn row_btn_dyn(app: &mut App, p: &Painter, id: u16, r: Rect, cn: &str, en: &str, active: bool) {
+    app.ui.reg(id, r);
+    let hov = app.ui.hovered(id);
+    let press = app.ui.press_of(id);
+    let bg = if active {
+        col(C_BTN_ACTIVE, 0.98)
+    } else if hov {
+        col(C_BTN_HOVER, 0.99)
+    } else {
+        col(0xEDE7D9, 0.97)
+    };
+    p.round_rect(r.x, r.y, r.w, r.h, 0.22, bg);
+    p.round_lines(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        0.22,
+        1.1,
+        if active {
+            col(C_CYAN, 0.75)
+        } else if hov {
+            col(C_CYAN, 0.6)
+        } else {
+            col(C_BORDER, 1.0)
+        },
+    );
+    if press > 0.0 {
+        p.round_rect(r.x, r.y, r.w, r.h, 0.22, Color::new(0.29, 0.44, 0.53, 0.20 * press));
+    }
+    // CN at centre, EN as the small caption beneath
+    let cn_y = r.y + r.h * 0.5 - 16.0;
+    let en_y = cn_y + 17.0;
+    p.text_center(&app.fonts.semi, cn, r.x + r.w * 0.5, cn_y, 13.5, col(C_TEXT, 0.96));
+    p.text_center(&app.fonts.mono, en, r.x + r.w * 0.5, en_y, 7.0, col(C_DIM, 0.95));
+}
+
 pub fn toggle_row(app: &mut App, p: &Painter, id: u16, x: f32, y: f32, w: f32, on: bool, label: &Bi) {
     app.ui.reg(id, Rect::new(x, y, w, 34.0));
     let hov = app.ui.hovered(id);

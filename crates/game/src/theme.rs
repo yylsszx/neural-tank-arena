@@ -142,10 +142,23 @@ pub const C_BTN_ACTIVE: u32 = 0xD5DFD6;
 /// 云母 — deck plate.
 pub const C_DECK_BG: u32 = 0xF5F1E7;
 
-/// 八色车伍 — eight muted classical liveries: 青 赭 胭 苔 黛 缃 朱 松.
+/// 八色车伍 — eight bright, hue-spaced liveries so every hull reads as a
+/// clearly different colour on the ink-wash field (v8: raised saturation on
+/// request; the classical low-sat set was too similar at battle zoom):
+/// 朱红 明黄 松绿 天蓝 紫藤 桃粉 青碧 橙橘.
 pub const TANK_HEX: [u32; 8] = [
-    0x51748A, 0x9C6134, 0x8F4A5C, 0x6C7A4F, 0x55628B, 0x97873C, 0x8C3A38, 0x4E7A6C,
+    0xD8442E, 0xD9A21B, 0x2E9E57, 0x2E7FD0, 0x8A57C9, 0xDC6A93, 0x2FA3A0, 0xE87722,
 ];
+
+/// 天梯段位色 — ladder tier colours (recruit grey .. legend gilded bronze).
+pub const TIER_HEX: [u32; 8] = [
+    0x8A8375, 0xA0856B, 0x6C87A0, 0x4E7D57, 0xA8862C, 0xC26A28, 0xA5382E, 0xC7A54B,
+];
+
+#[inline]
+pub fn tier_col(i: usize) -> Color {
+    col(TIER_HEX[i % TIER_HEX.len()], 1.0)
+}
 
 /// The Warden's order-keeper livery: 靛青官色, worn by no brawler.
 pub const WARDEN_HEX: u32 = 0x3F5566;
@@ -387,7 +400,10 @@ impl Painter {
     }
 
     pub fn text(&self, font: &Font, text: &str, x: f32, y: f32, size: f32, color: Color) {
-        let fs = (size * self.s).round().max(1.0) as u16;
+        // ceil (not round) so a 10.4px design size never rasterises at 10px
+        // and scales back up into a soft blur; tiny physical sizes are
+        // lifted so glyph strokes keep their weight on tablets.
+        let fs = ((size * self.s).ceil() as u16).max(11);
         let dim = measure_text(text, Some(font), fs, 1.0);
         draw_text_ex(
             text,
@@ -403,7 +419,7 @@ impl Painter {
     }
 
     pub fn text_w(&self, font: &Font, text: &str, size: f32) -> f32 {
-        let fs = (size * self.s).round().max(1.0) as u16;
+        let fs = ((size * self.s).ceil() as u16).max(11);
         measure_text(text, Some(font), fs, 1.0).width / self.s
     }
 

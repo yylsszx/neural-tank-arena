@@ -145,6 +145,27 @@
           importObject.env.nta_clear = function () {
             try { localStorage.removeItem(KEY); } catch (e) {}
           };
+          // --- generic key-value store (v8: ladder, ...) -------------------
+          // keys are namespaced with "nta_kv:" so they never collide with
+          // the evolution blob above; values are UTF-8 JSON/plain text.
+          function kvKey(kp, kl) { return "nta_kv:" + decode(kp, kl); }
+          importObject.env.nta_kv_save = function (kp, kl, vp, vl) {
+            try {
+              localStorage.setItem(kvKey(kp, kl), decode(vp, vl));
+            } catch (e) { console.warn(e); }
+          };
+          importObject.env.nta_kv_load = function (kp, kl, vp, cap) {
+            var s;
+            try { s = localStorage.getItem(kvKey(kp, kl)); } catch (e) { s = null; }
+            if (s == null) return -1;
+            var bytes = new TextEncoder().encode(s);
+            if (bytes.length > cap) return -2;
+            new Uint8Array(wasm_memory.buffer, vp, bytes.length).set(bytes);
+            return bytes.length;
+          };
+          importObject.env.nta_kv_clear = function (kp, kl) {
+            try { localStorage.removeItem(kvKey(kp, kl)); } catch (e) {}
+          };
           importObject.env.nta_export = function (ptr, len) {
             try {
               var blob = new Blob([decode(ptr, len)], { type: "application/json" });

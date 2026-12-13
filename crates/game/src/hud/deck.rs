@@ -44,7 +44,7 @@ pub fn content_h(tab: u8) -> f32 {
     [
         190.0, // SIM
         232.0, // VIEW
-        116.0, // UNITS
+        116.0 + 168.0, // UNITS (+ driver block v8)
         402.0, // TUNE
         148.0, // EVO
         460.0, // WARDEN
@@ -340,8 +340,33 @@ fn draw_units(app: &mut App, p: &Painter, x: f32) {
         DriveMode::Classic => &ix::DRIVE_CLASSIC,
     };
     toggle_row(app, p, wid::DK_DRIVE, x + PAD, cy + BTN_H + 10.0, inner, app.dev.drive == DriveMode::Easy, drive_label);
+    // ---- driver block (v8): who steers each hull ----------------------------
+    let dy = cy + BTN_H + 10.0 + 44.0 + 44.0 + 10.0;
+    let cur = app.drivers.first().copied().unwrap_or(crate::Driver::Hybrid);
+    let all_cn = format!("{} · {}", ix::DRIVER_ALL.cn, cur.label().cn);
+    let all_en = format!("{} · {}", ix::DRIVER_ALL.en, cur.label().en);
+    row_btn_dyn(app, p, wid::DK_DRV_ALL, Rect::new(x + PAD, dy, half, BTN_H), &all_cn, &all_en, false);
+    let fid = app.focus.unwrap_or(0).min(app.drivers.len().saturating_sub(1));
+    let fdrv = app.drivers.get(fid).copied().unwrap_or(crate::Driver::Hybrid);
+    let fcn = format!(
+        "{} · {} · {}",
+        ix::DRIVER_FOCUS.cn,
+        crate::i18n::CALLSIGN_CN[fid],
+        fdrv.label().cn
+    );
+    let fen = format!(
+        "{} · {} · {}",
+        ix::DRIVER_FOCUS.en,
+        crate::theme::CALLSIGNS[fid],
+        fdrv.label().en
+    );
+    row_btn_dyn(app, p, wid::DK_DRV_FOCUS, Rect::new(x + PAD + half + 10.0, dy, half, BTN_H), &fcn, &fen, false);
+    // driver note (CN lead, EN caption)
+    p.text(&app.fonts.semi, ix::DRIVER_NOTE.cn, x + PAD, dy + BTN_H + 8.0, 11.0, col(C_DIM, 0.95));
+    p.text(&app.fonts.mono, ix::DRIVER_NOTE.en, x + PAD, dy + BTN_H + 22.0, 7.0, col(C_DIMMER, 0.9));
+
     // status readout
-    let sy = cy + BTN_H + 10.0 + 44.0;
+    let sy = dy + BTN_H + 40.0;
     p.text(
         &app.fonts.semi,
         &format!(

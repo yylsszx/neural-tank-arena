@@ -4,14 +4,17 @@ use crate::sensors::{enemy_sight, Sight, BULLET_VIEW};
 use crate::tank::{Control, Tank, BULLET_SPEED, FIRE_COOLDOWN, MAX_SPEED, SKILL_COUNT};
 use crate::world::World;
 
-/// A hand-coded tactical sparring partner used only while training. It aims
+/// A hand-coded tactical sparring partner used only while training, and as
+/// the "TACTICAL" / "HYBRID" driver brain in the shipped game. It aims
 /// with lead, holds a preferred engagement band, circle-strafes, breaks
 /// perpendicular to incoming shells, keeps out of water and off hard cover,
 /// retreats into tall grass when badly hurt, and lurks in grass ambushes
-/// when healthy and unseen. Like the neural policy it only reacts to enemies
-/// it can actually see (turret cone + occlusion, grass and smoke included)
-/// and shells that are perceived within the cone. The shipped game contains
-/// only neural tanks.
+/// when healthy and unseen. It also times the five combat skills: dashes
+/// out of shell lines, shields against aimed loaded guns, repairs when
+/// disengaged, smokes when pressed at low health and EMPs crowds. Like
+/// the neural policy it only reacts to enemies it can actually see
+/// (turret cone + occlusion, grass and smoke included) and shells that are
+/// perceived within the cone.
 pub fn scripted_control(world: &World, id: usize) -> Control {
     let tank: &Tank = &world.tanks[id];
     if !tank.alive {
@@ -78,6 +81,10 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
     let to = enemy.pos - tank.pos;
     let dist = to.len().max(0.001);
     let bearing = wrap_pi(to.angle() - tank.body_ang);
+
+    // Is the contact's gun pointed at us and loaded? (used by skill timing)
+    let enemy_aim_at_me = wrap_pi((tank.pos - enemy.pos).angle() - enemy.turret_ang);
+    let aimed_at = enemy_aim_at_me.abs() < 0.20 && enemy.cooldown < 0.25 && dist < 560.0;
 
     // Turret: lead the target and fire when the shot line is clear.
     let travel = dist / BULLET_SPEED;
@@ -215,13 +222,62 @@ pub fn scripted_control(world: &World, id: usize) -> Control {
 
     let _ = FIRE_COOLDOWN;
     let _ = MAX_SPEED;
+    let skills = tactical_skills(world, id, threat, dist, aimed_at);
     Control {
         throttle: throttle.clamp(-1.0, 1.0),
         steer: steer.clamp(-1.0, 1.0),
         turret,
         fire,
-        skills: [false; SKILL_COUNT],
+        skills,
     }
+}
+
+/// Skill triggers for the tactical brain: dash out of shell lines, shield
+/// aimed shots, repair when disengaged and hurt, smoke when pressed, EMP
+/// close crowds. Inputs are the tank's own state plus the context the
+/// movement brain already computed (nearest perceived shell threat,
+/// distance to the contact, whether an aimed loaded gun is tracking us).
+fn tactical_skills(
+    world: &World,
+    id: usize,
+    threat: Option<(f32, f32, Vec2, f32)>,
+    dist: f32,
+    aimed_at: bool,
+) -> [bool; SKILL_COUNT] {
+    let t: &Tank = &world.tanks[id];
+    let mut s = [false; SKILL_COUNT];
+    if !t.alive {
+        return s;
+    }
+    let hp_frac = t.hp / crate::tank::hp_cap(t.role);
+    // DASH: a shell is about to land on the hull, or we are low and rushed.
+    if t.skill_cd[0] <= 0.0 {
+        if let Some((tti, lateral, _, bdist)) = threat {
+            if tti < 0.55 && lateral.abs() < 60.0 && bdist < 440.0 {
+                s[0] = true;
+            }
+        }
+        if hp_frac < 0.28 && dist < 320.0 {
+            s[0] = true;
+        }
+    }
+    // SHIELD: an aimed, loaded gun at fighting range.
+    if t.skill_cd[1] <= 0.0 && aimed_at && dist < 520.0 {
+        s[1] = true;
+    }
+    // REPAIR: hurt, and either disengaged or nobody has a bead on us.
+    if t.skill_cd[2] <= 0.0 && hp_frac < 0.45 && (dist > 430.0 || !aimed_at) {
+        s[2] = true;
+    }
+    // SMOKE: being pressed at low health, regardless of who is aiming.
+    if t.skill_cd[3] <= 0.0 && hp_frac < 0.55 && dist < 480.0 {
+        s[3] = true;
+    }
+    // EMP: crowd control at close quarters (freeze, then finish).
+    if t.skill_cd[4] <= 0.0 && dist < 200.0 {
+        s[4] = true;
+    }
+    s
 }
 
 /// Centre of the nearest grass tile group within `radius` of `from`.

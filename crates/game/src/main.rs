@@ -1,9 +1,11 @@
 mod audio;
+mod charts;
 mod dev;
 mod fx;
 mod hud;
 #[allow(dead_code)] // the bilingual copy table is kept complete on purpose
 mod i18n;
+mod ladder;
 mod render;
 mod theme;
 mod touch;
@@ -18,6 +20,34 @@ use audio::{Sfx, SfxKind};
 use fx::Fx;
 use render::TerrainCache;
 use theme::*;
+
+/// Who drives a brawler hull (v8). "Neural" is the shipped PPO brain;
+/// "Tactical" is the hand-tuned order-keeper-grade AI (with skill timing);
+/// "Hybrid" fuses neural hull movement with tactical gunnery and skill
+/// timing — strong yet still varied, and the default for all eight cars.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Driver {
+    Neural,
+    Tactical,
+    Hybrid,
+}
+
+impl Driver {
+    pub fn next(self) -> Self {
+        match self {
+            Driver::Neural => Driver::Tactical,
+            Driver::Tactical => Driver::Hybrid,
+            Driver::Hybrid => Driver::Neural,
+        }
+    }
+    pub fn label(self) -> &'static i18n::Bi {
+        match self {
+            Driver::Neural => &i18n::D_NEURAL,
+            Driver::Tactical => &i18n::D_TACTICAL,
+            Driver::Hybrid => &i18n::D_HYBRID,
+        }
+    }
+}
 
 pub struct FeedEntry {
     pub killer: usize,
@@ -140,6 +170,12 @@ pub struct App {
     /// v6 widget registry: the single source of geometry for the whole HUD
     /// (draw and hit-test share it, so clicks can never miss buttons).
     pub ui: hud::Ui,
+    /// Per-unit driver (v8): neural / tactical / hybrid brains.
+    pub drivers: Vec<Driver>,
+    /// Persistent Elo ladder across rounds (localStorage-backed).
+    pub ladder: ladder::Ladder,
+    /// Ladder page open (L key / header button).
+    pub show_ladder: bool,
     /// True while a mouse press landed on HUD chrome: suppresses the pilot
     /// gun so clicking PAUSE / PILOT never fires a shell as a side effect.
     pub ptr_on_ui: bool,
@@ -203,6 +239,9 @@ impl App {
             warden_poll_t: 0.0,
             touch: touch::TouchState::new(),
             ui: hud::Ui::new(),
+            drivers: vec![Driver::Hybrid; 8],
+            ladder: ladder::Ladder::new(),
+            show_ladder: false,
             ptr_on_ui: false,
             last_dt: 0.0,
             track_accum: 0.0,
@@ -532,6 +571,7 @@ impl App {
             last_obs,
             focus,
             warden,
+            drivers,
             ..
         } = self;
         *skill_fx_accum += TICK;
@@ -545,6 +585,9 @@ impl App {
             if Some(i) == *player {
                 continue; // driven by the human this frame
             }
+            if world.tanks[i].is_warden() {
+                continue; // driven by its own cloud-delivered model below
+            }
             let Some(b) = brain else {
                 continue;
             };
@@ -555,13 +598,37 @@ impl App {
                 world.tanks[i].control = Control::IDLE;
                 continue;
             }
+            // Driver policy (v8): Neural = the PPO brain alone; Tactical =
+            // the hand-tuned AI; Hybrid = neural hull movement fused with
+            // tactical gunnery and skill timing (strong yet varied).
+            let driver = drivers.get(i).copied().unwrap_or(Driver::Hybrid);
             let mut obs = [0.0f32; INPUTS];
             world.observe_tank(i, &mut obs);
             if dev.show_observations && *focus == Some(i) {
                 *last_obs = obs;
             }
-            brains[b].forward(&obs, &mut hidden[b], &mut outputs[b]);
-            world.tanks[i].control = Control::from_outputs(&outputs[b]);
+            let sc = if driver != Driver::Neural {
+                Some(tanksim::scripted_control(world, i))
+            } else {
+                None
+            };
+            if driver != Driver::Tactical {
+                brains[b].forward(&obs, &mut hidden[b], &mut outputs[b]);
+            }
+            world.tanks[i].control = match driver {
+                Driver::Neural => Control::from_outputs(&outputs[b]),
+                Driver::Tactical => sc.unwrap_or(Control::IDLE),
+                Driver::Hybrid => {
+                    let mut c = Control::from_outputs(&outputs[b]);
+                    let sc = sc.unwrap_or(Control::IDLE);
+                    c.turret = sc.turret;
+                    c.fire = c.fire || sc.fire;
+                    for k in 0..tanksim::SKILL_COUNT {
+                        c.skills[k] = c.skills[k] || sc.skills[k];
+                    }
+                    c
+                }
+            };
         }
         // The Warden's own cloud-delivered model drives the order-keeper:
         // one forward pass per tick (~microseconds) measured live so the
@@ -893,6 +960,10 @@ impl App {
                     });
                 }
                 Event::RoundEnd { winner } => {
+                    // Season ladder: score the round before the world resets.
+                    if self.started {
+                        self.ladder.record_round(&self.world.tanks);
+                    }
                     let (title, color) = match winner {
                         Some(w) => (
                             format!("{} 得此阵地 · SECTOR TAKEN", self.callsign_of(w)),
@@ -950,6 +1021,10 @@ impl App {
                     hud::activate(self, w);
                 }
             }
+        }
+        if is_key_pressed(KeyCode::L) {
+            self.show_ladder = !self.show_ladder;
+            self.click_sound();
         }
         if is_key_pressed(KeyCode::G) {
             self.spawn_tank_at_cursor();
@@ -1154,22 +1229,25 @@ impl App {
         if self.terrain.dirty || !self.terrain.built {
             render::rebuild_terrain_cache(self, &p);
         }
-        let view = View::new(&self.camera, shake);
-        render::draw_arena(self, &p, &view);
-        // On-screen pilot controls (virtual sticks, fire + skill buttons).
-        touch::draw_controls(self, &p);
-        // Piloting? Show the bilingual cheat-sheet card.
-        if self.player.is_some() {
-            draw_pilot_hint(self, &p);
+        // The ladder page (hud::draw routes it when show_ladder is set)
+        // replaces the battlefield while open; the header stays alive.
+        if !self.show_ladder {
+            let view = View::new(&self.camera, shake);
+            render::draw_arena(self, &p, &view);
+            // On-screen pilot controls (virtual sticks, fire + skill buttons).
+            touch::draw_controls(self, &p);
+            // Piloting? Show the bilingual cheat-sheet card.
+            if self.player.is_some() {
+                draw_pilot_hint(self, &p);
+            }
         }
         // Full HUD stack: header, telemetry panel, footer, pause overlay,
-        // control deck, intro — all through the unified widget registry.
+        // control deck, intro — or the ladder page — through the widget
+        // registry.
         hud::draw(self, &p);
     }
 }
 
-/// The 亲征 cheat-sheet: a small paper card reminding the pilot of the
-/// control scheme (bilingual, classical voice).
 fn draw_pilot_hint(app: &App, p: &Painter) {
     let x = ARENA_X + ARENA_W - 300.0 - 16.0;
     let y = ARENA_Y + ARENA_H - 166.0;
@@ -1467,6 +1545,10 @@ async fn main() {
         }
     }
     let mut app = App::new(fonts, sfx, pack, warden);
+    // Season ladder: restore the persisted Elo table.
+    if let Some(l) = ladder::Ladder::load() {
+        app.ladder = l;
+    }
     // Debug harness (headless verification): auto-start and dump screenshots.
     // NTA_UI_SHOT=<state> stages a specific UI state for capture:
     //   battle | paused | deck | deck_view | deck_units | deck_tune |
@@ -1487,6 +1569,9 @@ async fn main() {
         app.focus = Some(2);
         match mode.as_str() {
             "paused" => app.paused = true,
+            "ladder" => {
+                app.show_ladder = true;
+            },
             "deck" | "deck_sim" => {
                 app.dev.open = true;
                 app.dev.tab = 0;

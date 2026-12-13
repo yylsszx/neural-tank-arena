@@ -36,6 +36,8 @@ pub struct Evolution {
     pub running: bool,
     world: World,
     fitness: Vec<f32>,
+    /// (best, avg) fitness per completed generation - the live chart feed.
+    history: Vec<(f32, f32)>,
     ticks_left: usize,
     rng: Rng,
     seed: u64,
@@ -53,6 +55,7 @@ impl Evolution {
             running: true,
             world,
             fitness: vec![0.0; POP],
+            history: Vec::new(),
             ticks_left: (MATCH_SECONDS / TICK) as usize,
             rng,
             seed,
@@ -118,6 +121,11 @@ impl Evolution {
         &self.fitness
     }
 
+    /// (best, avg) fitness per completed generation, for the ladder chart.
+    pub fn history(&self) -> &[(f32, f32)] {
+        &self.history
+    }
+
     /// Fraction of the current evaluation battle already simulated.
     pub fn match_progress(&self) -> f32 {
         1.0 - self.ticks_left as f32 / (MATCH_SECONDS / TICK) as f32
@@ -164,6 +172,14 @@ impl Evolution {
             }
         }
         self.generation += 1;
+        let best = *self.fitness.iter().max_by(|a, b| {
+            a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+        }).unwrap_or(&0.0);
+        let avg = self.fitness.iter().sum::<f32>() / POP as f32;
+        self.history.push((best, avg));
+        if self.history.len() > 256 {
+            self.history.remove(0);
+        }
     }
 
     fn next_match(&mut self) {

@@ -9,12 +9,14 @@
 pub mod deck;
 pub mod footer;
 pub mod header;
+pub mod ladder_page;
 pub mod overlay;
 pub mod panel;
 pub mod widgets;
 
 use macroquad::prelude::*;
 
+use crate::ladder::Ladder;
 use crate::theme::*;
 use crate::App;
 use deck::SPEEDS;
@@ -24,6 +26,20 @@ pub use widgets::{Ui, wid};
 /// Draw the entire HUD stack. Order matters: later layers both draw and
 /// register above earlier ones, and hit-testing resolves topmost-first.
 pub fn draw(app: &mut App, p: &Painter) {
+    // Ladder page (v8): replaces the battlefield while open; the header
+    // stays alive so its buttons keep working.
+    if app.show_ladder {
+        app.ui.frame_begin(p, app.last_dt);
+        ladder_page::draw(app, p);
+        header::draw(app, p);
+        app.ui.frame_end();
+        return;
+    }
+    draw_battle(app, p);
+}
+
+/// The battle view: full HUD stack through the unified widget registry.
+pub fn draw_battle(app: &mut App, p: &Painter) {
     // Portrait viewports get the rotate hint instead of a cramped battle.
     let aspect = screen_width() / screen_height().max(1.0);
     if aspect < 0.95 && app.started {
@@ -173,6 +189,16 @@ pub fn activate(app: &mut App, id: u16) {
             app.new_match();
             app.click_sound();
         }
+        // ---- ladder page (v8) -------------------------------------------------
+        LAD_RESET => {
+            app.ladder = Ladder::new();
+            Ladder::clear_storage();
+            app.click_sound();
+        }
+        LAD_CLOSE => {
+            app.show_ladder = false;
+            app.click_sound();
+        }
         // ---- pause overlay --------------------------------------------------
         OV_DECK => {
             app.dev.open = !app.dev.open;
@@ -197,6 +223,25 @@ pub fn activate(app: &mut App, id: u16) {
 fn activate_deck(app: &mut App, id: u16) {
     use wid::*;
     match id {
+        DK_DRV_ALL => {
+            let next = app
+                .drivers
+                .first()
+                .copied()
+                .unwrap_or(crate::Driver::Hybrid)
+                .next();
+            for d in app.drivers.iter_mut() {
+                *d = next;
+            }
+            app.click_sound();
+        }
+        DK_DRV_FOCUS => {
+            let id = app.focus.unwrap_or(0).min(app.drivers.len().saturating_sub(1));
+            if let Some(d) = app.drivers.get_mut(id) {
+                *d = d.next();
+            }
+            app.click_sound();
+        }
         DK_SLOWMO => app.dev.slowmo = !app.dev.slowmo,
         DK_SPAWN => app.spawn_tank_at_cursor(),
         DK_REVIVE => {

@@ -173,7 +173,7 @@ impl DevState {
             show_observations: false,
             show_grid: false,
             slowmo: true,
-            evolve_enabled: false,
+            evolve_enabled: true,
             evolve_start_gen: 0,
             quality: Quality::Auto,
             resolved: 0,

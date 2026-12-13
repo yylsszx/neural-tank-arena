@@ -1,8 +1,12 @@
 use macroquad::prelude::*;
 use tanksim::{Tile, Vec2, TILE, WORLD_H, WORLD_W};
 
+use crate::i18n;
 use crate::theme::*;
 use crate::App;
+
+/// Length of the CN callsign table (kept next to its use sites).
+const CALLSIGN_CN_LEN: usize = 8;
 
 const PI: f32 = std::f32::consts::PI;
 
@@ -919,10 +923,35 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         }
     }
 
-    // hull — 墨甲 (ink armour)
-    p.quad(cx, cy, 29.0 * sc * s, 20.0 * sc * s, t.body_ang, ink::HULL_0);
-    p.quad(cx, cy, 24.0 * sc * s, 15.0 * sc * s, t.body_ang, ink::HULL_1);
-    // accent nose
+    // hull — 明色车伍 (bright livery): the armour plate itself carries the
+    // unit colour so eight unmistakably different tanks read at a glance
+    // on the paper battlefield (v8: the muted-ink hulls were too similar).
+    p.quad(
+        cx,
+        cy,
+        29.0 * sc * s,
+        20.0 * sc * s,
+        t.body_ang,
+        Color::new(c.r * 0.66, c.g * 0.66, c.b * 0.66, 1.0),
+    );
+    p.quad(
+        cx,
+        cy,
+        24.0 * sc * s,
+        15.0 * sc * s,
+        t.body_ang,
+        Color::new(c.r * 0.86, c.g * 0.86, c.b * 0.86, 1.0),
+    );
+    // full-bright spine stripe
+    p.quad(
+        cx,
+        cy,
+        21.0 * sc * s,
+        5.4 * sc * s,
+        t.body_ang,
+        Color::new(c.r, c.g, c.b, 1.0),
+    );
+    // accent nose (dark tip for contrast)
     let dir = Vec2::from_angle(t.body_ang);
     let (nx, ny) = v.pt(t.pos + dir * 10.0 * sc);
     p.quad(
@@ -931,7 +960,7 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         4.5 * sc * s,
         13.0 * sc * s,
         t.body_ang,
-        Color::new(c.r * 0.72, c.g * 0.72, c.b * 0.72, 1.0),
+        Color::new(0.24, 0.20, 0.16, 1.0),
     );
     // rear lights
     let (rx, ry) = v.pt(t.pos - dir * 11.0 * sc);
@@ -1163,15 +1192,15 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         if warden {
             "守卫 WARDEN"
         } else {
-            CALLSIGNS[id % CALLSIGNS.len()]
+            i18n::CALLSIGN_CN[id % CALLSIGN_CN_LEN]
         },
         cx,
         hy - 13.0 * s,
-        if warden { 9.0 } else { 10.0 },
+        if warden { 9.0 } else { 10.5 },
         if warden {
             warden_col(0.9)
         } else {
-            Color::new(0.25, 0.24, 0.21, 0.75)
+            Color::new(c.r * 0.85 + 0.15, c.g * 0.85 + 0.15, c.b * 0.85 + 0.15, 0.95)
         },
     );
 
@@ -1220,7 +1249,7 @@ fn draw_focus_chip(app: &App, p: &Painter) {
     let name = if t.is_warden() {
         "守卫 WARDEN"
     } else {
-        CALLSIGNS[id % CALLSIGNS.len()]
+        crate::i18n::CALLSIGN_CN[id % 8]
     };
     let id_label = if t.is_warden() {
         "W-01".to_string()

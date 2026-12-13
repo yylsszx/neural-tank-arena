@@ -97,6 +97,27 @@ pub fn draw(app: &mut App, p: &Painter) {
         10.5,
         col(C_DIM, 1.0),
     );
+    // live evolution strip (v8): generation + hidden-battle progress,
+    // always visible in the telemetry footer
+    if let Some(evo) = app.evolution.as_ref() {
+        let gen = if app.dev.evolve_enabled {
+            evo.generation
+        } else {
+            app.dev.evolve_start_gen
+        };
+        p.text(
+            &app.fonts.semi,
+            &format!("天演 {} 代 · {} 战", gen, evo.matches_done),
+            PANEL_X + 16.0,
+            PANEL_Y + PANEL_H - 58.0,
+            10.5,
+            col(C_GREEN, 1.0),
+        );
+        let bw = PANEL_W - 32.0;
+        let prog = evo.match_progress();
+        p.rect(PANEL_X + 16.0, PANEL_Y + PANEL_H - 44.0, bw, 3.0, col(0xE2DAC8, 1.0));
+        p.rect(PANEL_X + 16.0, PANEL_Y + PANEL_H - 44.0, bw * prog, 3.0, col(C_GREEN, 0.85));
+    }
     if let Some(w) = app.warden.as_ref() {
         p.text(
             &app.fonts.semi,
@@ -171,27 +192,33 @@ fn draw_card(app: &mut App, p: &Painter, i: usize, max_kills: u32) {
         );
     }
 
-    // callsign + Chinese gloss + designator
+    // callsign: CN lead, EN as the small gloss beside it
     p.text(
-        &app.fonts.semi,
-        CALLSIGNS[i],
+        &app.fonts.bold,
+        ix::CALLSIGN_CN[i],
         r.x + 14.0,
         r.y + 6.0,
         16.0,
         Color::new(c.r, c.g, c.b, if alive { 1.0 } else { 0.5 }),
     );
-    let nw = p.text_w(&app.fonts.semi, CALLSIGNS[i], 16.0);
-    p.text(
-        &app.fonts.semi,
-        &format!("· {}", ix::CALLSIGN_CN[i]),
-        r.x + 18.0 + nw,
-        r.y + 10.0,
-        12.0,
-        Color::new(c.r, c.g, c.b, if alive { 0.9 } else { 0.5 }),
-    );
+    let nw = p.text_w(&app.fonts.bold, ix::CALLSIGN_CN[i], 16.0);
     p.text(
         &app.fonts.mono,
-        &format!("NT-{:02}", i + 1),
+        CALLSIGNS[i],
+        r.x + 18.0 + nw,
+        r.y + 11.0,
+        8.5,
+        Color::new(c.r, c.g, c.b, if alive { 0.8 } else { 0.4 }),
+    );
+    let drv = app
+        .drivers
+        .get(i)
+        .copied()
+        .unwrap_or(crate::Driver::Hybrid)
+        .label();
+    p.text(
+        &app.fonts.mono,
+        &format!("NT-{:02} · {} {}", i + 1, drv.cn, drv.en),
         r.x + 20.0,
         r.y + 24.0,
         8.5,
