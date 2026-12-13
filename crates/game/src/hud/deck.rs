@@ -46,7 +46,7 @@ pub fn content_h(tab: u8) -> f32 {
         232.0, // VIEW
         116.0 + 168.0, // UNITS (+ driver block v8)
         402.0, // TUNE
-        148.0, // EVO
+        148.0 + 254.0, // EVO (+ fleet-pack link v9)
         460.0, // WARDEN
     ][tab as usize % 6]
 }
@@ -452,6 +452,15 @@ fn draw_tune(app: &mut App, p: &Painter, x: f32) {
 
 // ---- EVO tab --------------------------------------------------------------
 
+/// Same-origin official fleet pack (the 8-brain league checkpoint served
+/// beside the wasm; copied into dist by build_web.sh).
+pub const FLEET_OFFICIAL_PATH: &str = "./weights.json";
+/// Fleet-pack preset URLs on the open CDNs (GitHub as origin).
+pub const JSDELIVR_WEIGHTS_URL: &str =
+    "https://cdn.jsdelivr.net/gh/yylsszx/neural-tank-arena@main/assets/weights.json";
+pub const GITHUB_RAW_WEIGHTS_URL: &str =
+    "https://raw.githubusercontent.com/yylsszx/neural-tank-arena/main/assets/weights.json";
+
 fn draw_evo(app: &mut App, p: &Painter, x: f32) {
     let cy = content_y();
     let inner = DECK_W - PAD * 2.0;
@@ -488,6 +497,48 @@ fn draw_evo(app: &mut App, p: &Painter, x: f32) {
     p.rect(x + PAD, cy + BTN_H + 38.0, inner, 5.0, col(0xD8CFBC, 0.9));
     p.rect(x + PAD, cy + BTN_H + 38.0, inner * prog, 5.0, col(C_GREEN, 0.85));
     row_btn(app, p, wid::DK_EVO_RESET, Rect::new(x + PAD, cy + BTN_H + 52.0, 190.0, BTN_H), &ix::RESET_FACTORY, false);
+
+    // -- FLEET PACK LINK (v9): whole-league model hot-swap -----------------
+    // one section, three entry ways: preset cloud copies, ?pack=<url> at
+    // boot, or a picked local BrainPack JSON.
+    let fy = cy + BTN_H + 52.0 + BTN_H + 14.0;
+    p.text(&app.fonts.semi, ix::F_LINK_TITLE.cn, x + PAD, fy + 2.0, 13.5, col(C_TEXT, 0.95));
+    p.text(&app.fonts.mono, ix::F_LINK_TITLE.en, x + PAD + 150.0, fy + 7.0, 7.0, col(C_DIM, 0.95));
+    p.line(x + PAD, fy + 22.0, x + DECK_W - PAD, fy + 22.0, 1.0, col(C_BORDER, 0.8));
+    let ey = fy + 28.0;
+    p.text(&app.fonts.medium, ix::F_EXPLAIN_1, x + PAD, ey, 11.5, col(C_TEXT, 0.92));
+    p.text(&app.fonts.medium, ix::F_EXPLAIN_2, x + PAD, ey + 16.0, 11.5, col(C_TEXT, 0.92));
+    p.text(&app.fonts.mono, ix::F_EXPLAIN_EN, x + PAD, ey + 32.0, 7.5, col(C_DIM, 0.95));
+
+    let py = ey + 46.0;
+    row_btn(app, p, wid::DK_F_P_OFFICIAL, Rect::new(x + PAD, py, half, 44.0), &ix::F_PRESET_OFFICIAL, false);
+    row_btn(app, p, wid::DK_F_P_JSDELIVR, Rect::new(x + PAD + half + 10.0, py, half, 44.0), &ix::F_PRESET_JSDELIVR, false);
+    row_btn(app, p, wid::DK_F_P_GITHUB, Rect::new(x + PAD, py + 52.0, half, 44.0), &ix::F_PRESET_GITHUB, false);
+    row_btn(app, p, wid::DK_F_PICK, Rect::new(x + PAD + half + 10.0, py + 52.0, half, 44.0), &ix::F_PRESET_FILE, false);
+
+    let ny = py + 108.0;
+    p.text(&app.fonts.semi, ix::F_LINK_NOTE.cn, x + PAD, ny, 11.0, col(C_DIM, 1.0));
+    p.text(&app.fonts.mono, ix::F_LINK_NOTE.en, x + PAD, ny + 13.0, 7.5, col(C_DIMMER, 0.95));
+    p.text_right(&app.fonts.mono, "?pack= · 本地即选", x + DECK_W - PAD, ny + 13.0, 7.5, col(C_DIMMER, 0.95));
+
+    // -- what the fleet is currently running -------------------------------
+    let sy = ny + 30.0;
+    p.text(
+        &app.fonts.semi,
+        &format!("{} · {} · {} 代", app.fleet_origin, app.meta.params, app.meta.generations),
+        x + PAD,
+        sy,
+        12.0,
+        col(C_TEXT, 0.9),
+    );
+    p.text(
+        &app.fonts.mono,
+        &format!("FIELDING {} · {} PARAMS", app.fleet_origin_en, app.meta.params),
+        x + PAD,
+        sy + 15.0,
+        8.0,
+        col(C_DIM, 0.95),
+    );
 }
 
 // ---- WARDEN tab -----------------------------------------------------------
@@ -626,6 +677,21 @@ mod tests {
         // status block ends at hy + 54 + 26 (see draw_warden)
         let hy = content_y() + 58.0 + ROW_H + 8.0 + BTN_H + 10.0 + 28.0 + 156.0 + 30.0;
         assert!(hy + 54.0 + 26.0 <= content_bottom + 0.5, "warden status block overflows");
+    }
+
+    #[test]
+    fn evo_tab_fleet_link_fits_the_plate() {
+        // fleet section (see draw_evo): the last status line ends at
+        // fy + 28 + 46 + 108 + 30 + 15 (+ one line height) below cy.
+        let cy = content_y();
+        let fy = cy + BTN_H + 52.0 + BTN_H + 14.0;
+        let bottom = fy + 28.0 + 46.0 + 108.0 + 30.0 + 15.0 + 10.0;
+        assert!(
+            bottom <= cy + content_h(4) + 0.5,
+            "fleet link block {} overflows evo content {}",
+            bottom - cy,
+            content_h(4)
+        );
     }
 
     #[test]

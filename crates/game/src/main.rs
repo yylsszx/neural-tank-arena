@@ -165,6 +165,14 @@ pub struct App {
     pub warden_reload_url: Option<String>,
     /// Poll timer for the JS file-picker model bridge.
     pub warden_poll_t: f32,
+    /// Fleet-pack URL to fetch next frame (presets / picked dialog).
+    pub fleet_reload_url: Option<String>,
+    /// Poll timer for the JS fleet-pack file-picker bridge.
+    pub fleet_poll_t: f32,
+    /// Provenance of the currently fielded fleet pack (CN, deck status).
+    pub fleet_origin: String,
+    /// Provenance of the currently fielded fleet pack (EN, deck status).
+    pub fleet_origin_en: String,
     /// Tablet-first touch controls (virtual sticks, buttons, gestures).
     pub touch: touch::TouchState,
     /// v6 widget registry: the single source of geometry for the whole HUD
@@ -237,6 +245,10 @@ impl App {
             warden_reload: false,
             warden_reload_url: None,
             warden_poll_t: 0.0,
+            fleet_reload_url: None,
+            fleet_poll_t: 0.0,
+            fleet_origin: "联盟 PPO 检查点".to_string(),
+            fleet_origin_en: "PPO league checkpoint".to_string(),
             touch: touch::TouchState::new(),
             ui: hud::Ui::new(),
             drivers: vec![Driver::Hybrid; 8],
@@ -348,6 +360,22 @@ impl App {
                 if let Some(url) = warden_poll_custom_url() {
                     self.warden_reload_url = Some(url);
                 }
+            }
+        }
+        // Poll the JS bridge for a picked fleet pack (8 brains, or one
+        // broadcast across all eight chassis).
+        self.fleet_poll_t -= dt;
+        if self.fleet_poll_t <= 0.0 {
+            self.fleet_poll_t = 0.5;
+            if let Some(text) = fleet_poll_picked_pack() {
+                let ok = self.swap_fleet_pack(&text, "本地文件 local file");
+                let pos = Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5);
+                self.fx.float(
+                    pos + Vec2::new(0.0, -30.0),
+                    if ok { i18n::F_SWAPPED } else { i18n::F_INVALID },
+                    if ok { col(C_CYAN, 1.0) } else { col(C_RED, 1.0) },
+                    10.0,
+                );
             }
         }
         self.fx.update(dt);
@@ -733,6 +761,26 @@ impl App {
             w.hidden = [0.0; HIDDEN];
             w.out = [0.0; OUTPUTS];
         }
+        true
+    }
+
+    /// Hot-swap the *entire fleet's* brains from a BrainPack JSON text —
+    /// the "plug a stronger model into every tank" path. An 8-brain pack
+    /// replaces the league one-for-one; a single-brain pack broadcasts one
+    /// strong policy across all eight chassis. The live evolution restarts
+    /// from the new weights, so self-improvement builds on the new base.
+    fn swap_fleet_pack(&mut self, text: &str, origin: &str) -> bool {
+        let Some((brains, meta, mode_cn, mode_en)) = parse_fleet_pack(text) else {
+            return false;
+        };
+        self.brains = brains;
+        self.meta = meta;
+        self.hidden = vec![[0.0; HIDDEN]; 8];
+        self.outputs = vec![[0.0; OUTPUTS]; 8];
+        self.fleet_origin = format!("{} · {}", mode_cn, origin);
+        self.fleet_origin_en = format!("{} · {}", mode_en, origin);
+        self.evolution = None;
+        self.evolve_pending = None;
         true
     }
 
@@ -1477,6 +1525,108 @@ fn warden_poll_picked_model() -> Option<String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Fleet pack delivery ("plug a stronger model into every tank"). The whole
+// 8-brain league can be replaced at boot via ?pack=<url> (any hosted
+// BrainPack JSON — GitHub raw, jsDelivr, the same-origin cloud copy), from
+// a deck preset, or hot-swapped mid-battle from a picked local file. The
+// live evolution restarts from the new, stronger base.
+// ---------------------------------------------------------------------------
+#[cfg(target_arch = "wasm32")]
+mod fleet_bridge {
+    #[link(wasm_import_module = "env")]
+    extern "C" {
+        pub fn nta_pack_url(ptr: *mut u8, cap: u32) -> i32;
+        pub fn nta_pick_fleet();
+        pub fn nta_poll_fleet(ptr: *mut u8, cap: u32) -> i32;
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(static_mut_refs)]
+static mut FLEET_BUF: [u8; 512 * 1024] = [0u8; 512 * 1024];
+
+/// Fleet pack URL (from ?pack= on web, NTA_PACK_URL env on desktop).
+#[allow(static_mut_refs)]
+fn fleet_pack_url() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let len = fleet_bridge::nta_pack_url(FLEET_BUF.as_mut_ptr(), FLEET_BUF.len() as u32);
+        if len <= 0 {
+            return None;
+        }
+        let s = std::slice::from_raw_parts(FLEET_BUF.as_ptr(), len as usize);
+        String::from_utf8(s.to_vec()).ok().filter(|s| !s.is_empty())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var("NTA_PACK_URL").ok().filter(|s| !s.is_empty())
+    }
+}
+
+/// Open the browser file picker for a fleet pack JSON (web only).
+fn fleet_pick_file() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        fleet_bridge::nta_pick_fleet();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        println!("fleet pack file picking is a web feature");
+    }
+}
+
+/// Poll the JS bridge for a user-picked fleet pack JSON (web only).
+#[allow(static_mut_refs)]
+fn fleet_poll_picked_pack() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let len = fleet_bridge::nta_poll_fleet(FLEET_BUF.as_mut_ptr(), FLEET_BUF.len() as u32);
+        if len <= 0 {
+            return None;
+        }
+        let s = std::slice::from_raw_parts(FLEET_BUF.as_ptr(), len as usize);
+        String::from_utf8(s.to_vec()).ok()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+/// Validate a fleet-pack JSON: (8 brains, meta, CN mode, EN mode).
+/// Eight-brain packs field one-for-one; a single strong policy is
+/// broadcast across all eight chassis.
+fn parse_fleet_pack(text: &str) -> Option<(Vec<Brain>, BrainMeta, &'static str, &'static str)> {
+    let pack: BrainPack = serde_json::from_str(text).ok()?;
+    if pack.meta.inputs != INPUTS || pack.meta.hidden != HIDDEN || pack.meta.outputs != OUTPUTS {
+        return None;
+    }
+    if pack.brains.len() >= 8 {
+        if pack.brains.iter().any(|b| !b.is_valid()) {
+            return None;
+        }
+        Some((
+            pack.brains[..8].to_vec(),
+            pack.meta,
+            "八脑之包",
+            "8-brain league",
+        ))
+    } else if pack.brains.len() == 1 {
+        if !pack.brains[0].is_valid() {
+            return None;
+        }
+        Some((
+            vec![pack.brains[0].clone(); 8],
+            pack.meta,
+            "独脑广播",
+            "1-brain broadcast",
+        ))
+    } else {
+        None
+    }
+}
+
 async fn load_warden_model() -> Option<WardenState> {
     // The compiled-in factory model: always present so the Warden works
     // even fully offline (regenerate with `train --mode warden`).
@@ -1533,6 +1683,8 @@ async fn main() {
     .expect("embedded trained brains");
     // Continual live evolution: resume a persisted population if present.
     let mut pack = factory;
+    let mut fleet_origin = "联盟 PPO 检查点".to_string();
+    let mut fleet_origin_en = "PPO league checkpoint".to_string();
     if let Some(text) = tanksim::evolve::load_evolved_state() {
         if let Ok(evolved) = serde_json::from_str::<BrainPack>(&text) {
             if evolved.brains.len() == 8
@@ -1541,10 +1693,37 @@ async fn main() {
                 && evolved.meta.outputs == OUTPUTS
             {
                 pack = evolved;
+                fleet_origin = "天演存档续跑".to_string();
+                fleet_origin_en = "resumed live evolution".to_string();
             }
         }
     }
+    // ?pack=<url>: field a hosted / GitHub BrainPack instead — the strong
+    // fleet-model path (takes priority over the saved evolution).
+    if let Some(url) = fleet_pack_url() {
+        match load_string(&url).await {
+            Ok(text) => match parse_fleet_pack(&text) {
+                Some((brains, meta, mode_cn, mode_en)) => {
+                    pack = BrainPack {
+                        meta,
+                        fitness: pack.fitness,
+                        brains,
+                    };
+                    fleet_origin = format!("{} · {}", mode_cn, url);
+                    fleet_origin_en = format!("{} · {}", mode_en, url);
+                    println!("fleet pack: custom URL {}", url);
+                }
+                None => println!(
+                    "fleet pack: URL {} invalid or incompatible, keeping default",
+                    url
+                ),
+            },
+            Err(_) => println!("fleet pack: URL {} unreachable, keeping default", url),
+        }
+    }
     let mut app = App::new(fonts, sfx, pack, warden);
+    app.fleet_origin = fleet_origin;
+    app.fleet_origin_en = fleet_origin_en;
     // Season ladder: restore the persisted Elo table.
     if let Some(l) = ladder::Ladder::load() {
         app.ladder = l;
@@ -1659,6 +1838,29 @@ async fn main() {
                             10.0,
                         );
                     }
+                }
+            }
+        }
+        // Fleet-pack preset reload: fetch, validate, whole-league hot-swap.
+        if let Some(url) = app.fleet_reload_url.take() {
+            match load_string(&url).await {
+                Ok(text) if app.swap_fleet_pack(&text, &url) => {
+                    let pos = Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5);
+                    app.fx.float(
+                        pos + Vec2::new(0.0, -30.0),
+                        "全队已换脑 · FLEET PACK LOADED",
+                        col(C_CYAN, 1.0),
+                        10.0,
+                    );
+                }
+                _ => {
+                    let pos = Vec2::new(tanksim::WORLD_W * 0.5, tanksim::WORLD_H * 0.5);
+                    app.fx.float(
+                        pos + Vec2::new(0.0, -30.0),
+                        "包不合或网址不达 · PACK FAILED",
+                        col(C_RED, 1.0),
+                        10.0,
+                    );
                 }
             }
         }

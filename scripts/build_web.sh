@@ -18,6 +18,13 @@ if [[ -f assets/guardian.json ]]; then
 else
   echo "!! warning: assets/guardian.json missing - the warden falls back to the compiled-in model"
 fi
+# The official 8-brain fleet pack (same-origin cloud copy for the FLEET
+# MODEL LINK preset — the whole-league hot-swap path).
+if [[ -f assets/weights.json ]]; then
+  cp assets/weights.json web/dist/weights.json
+else
+  echo "!! warning: assets/weights.json missing - the fleet preset falls back to the compiled-in brains"
+fi
 mkdir -p web/dist/assets/fonts
 cp web/assets/favicon.svg web/dist/assets/
 cp web/assets/fonts/*.ttf web/assets/fonts/*.woff2 web/dist/assets/fonts/ 2>/dev/null || cp web/assets/fonts/* web/dist/assets/fonts/

@@ -148,6 +148,23 @@ pub const W_LINK_NOTE: Bi = Bi::new(
     "ANY HTTPS BRAINPACK JSON · NO ACCOUNT · NO API KEY",
 );
 
+// ---- FLEET pack link (whole-league hot-swap) --------------------------------
+pub const F_LINK_TITLE: Bi = Bi::new("车队换脑 · FLEET PACK", "ALL 8 TANKS · PRESET · URL · FILE");
+pub const F_EXPLAIN_1: &str = "全队换脑：八脑之包按位接管全队；";
+pub const F_EXPLAIN_2: &str = "独脑之包广播八车。换后天演自新基重启。";
+pub const F_EXPLAIN_EN: &str = "An 8-brain pack fields one-for-one; a single strong policy broadcasts to all eight. Live evolution restarts from the new base.";
+pub const F_PRESET_OFFICIAL: Bi = Bi::new("官方八脑包", "OFFICIAL 8-BRAIN");
+pub const F_PRESET_JSDELIVR: Bi = Bi::new("云册 CDN", "JSDELIVR");
+pub const F_PRESET_GITHUB: Bi = Bi::new("仓库原本", "GITHUB RAW");
+pub const F_PRESET_FILE: Bi = Bi::new("本地模型包", "LOCAL PACK FILE");
+pub const F_LINK_NOTE: Bi = Bi::new(
+    "开局 ?pack=<HTTPS 直链> 即全队换脑；本地即选即换",
+    "BOOT ?pack=<url> FIELDS THE FLEET · OR PICK A LOCAL BrainPack JSON",
+);
+pub const F_STATUS: Bi = Bi::new("现装 {} · 每脑 {} 参 · {} 代", "FIELDING {} · {} PARAMS EACH · {} GEN");
+pub const F_SWAPPED: &str = "全队已换脑 · FLEET PACK SWAPPED";
+pub const F_INVALID: &str = "包不合 · INVALID FLEET PACK";
+
 // ---- footer ------------------------------------------------------------------
 pub const FOOT_DECK_OPEN: Bi = Bi::new(
     "1-8 查看 · `/TAB 指挥台 · P 亲征 · Z 镜位 · V 视锥 · SPACE 暂停 · F 调速 · R 重开 · M 音律",

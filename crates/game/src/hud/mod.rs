@@ -289,6 +289,18 @@ fn activate_deck(app: &mut App, id: u16) {
             app.hidden = vec![[0.0; tanksim::nn::HIDDEN]; 8];
             app.outputs = vec![[0.0; tanksim::nn::OUTPUTS]; 8];
         }
+        // ---- fleet-pack link (v9): whole-league model hot-swap -----------
+        DK_F_P_OFFICIAL => {
+            // same-origin official cloud copy — the safest preset
+            app.fleet_reload_url = Some(deck::FLEET_OFFICIAL_PATH.to_string());
+        }
+        DK_F_P_JSDELIVR => {
+            app.fleet_reload_url = Some(deck::JSDELIVR_WEIGHTS_URL.to_string());
+        }
+        DK_F_P_GITHUB => {
+            app.fleet_reload_url = Some(deck::GITHUB_RAW_WEIGHTS_URL.to_string());
+        }
+        DK_F_PICK => crate::fleet_pick_file(),
         DK_W_ON => {
             let on = app.world.tuning.warden_enabled;
             if on {

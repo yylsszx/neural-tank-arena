@@ -120,7 +120,6 @@
       if (typeof miniquad_add_plugin !== "function") return;
       var KEY = "nta_evolved_v4";
       var URL_KEY = "nta_guardian_url";
-      var pendingModel = null;
       var pendingUrl = null;
       function decode(ptr, len) {
         return new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
@@ -192,19 +191,32 @@
               return encodeInto(ptr, cap, url);
             } catch (e) { return -1; }
           };
-          // Open the local model-file picker (dev console button).
+          // Open the local model-file picker (dev console buttons). One
+          // hidden input serves the warden model AND the fleet pack; the
+          // pickTarget flag routes the file to the right consumer.
+          var pendingModel = null;
+          var pendingFleet = null;
+          var pickTarget = "warden";
           var fileInput = document.getElementById("guardianFile");
           if (fileInput) {
             fileInput.addEventListener("change", function () {
               var f = fileInput.files && fileInput.files[0];
               if (!f) return;
               var r = new FileReader();
-              r.onload = function () { pendingModel = String(r.result); };
+              r.onload = function () {
+                if (pickTarget === "fleet") pendingFleet = String(r.result);
+                else pendingModel = String(r.result);
+              };
               r.readAsText(f);
               fileInput.value = "";
             });
           }
           importObject.env.nta_pick_file = function () {
+            pickTarget = "warden";
+            if (fileInput) fileInput.click();
+          };
+          importObject.env.nta_pick_fleet = function () {
+            pickTarget = "fleet";
             if (fileInput) fileInput.click();
           };
           // Poll the picked model text into wasm memory (once).
@@ -213,6 +225,21 @@
             var n = encodeInto(ptr, cap, pendingModel);
             pendingModel = null;
             return n;
+          };
+          importObject.env.nta_poll_fleet = function (ptr, cap) {
+            if (pendingFleet == null) return -1;
+            var n = encodeInto(ptr, cap, pendingFleet);
+            pendingFleet = null;
+            return n;
+          };
+          // Fleet pack URL from ?pack=... (fields any hosted BrainPack JSON
+          // for the whole eight-tank league at boot).
+          importObject.env.nta_pack_url = function (ptr, cap) {
+            try {
+              var url = new URLSearchParams(location.search).get("pack") || "";
+              if (!url) return -1;
+              return encodeInto(ptr, cap, url);
+            } catch (e) { return -1; }
           };
           // Poll a dialog-chosen model URL into wasm memory (once).
           importObject.env.nta_poll_url = function (ptr, cap) {

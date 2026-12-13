@@ -127,6 +127,13 @@ pub mod wid {
     pub const LAD_RESET: u16 = 110;
     pub const LAD_CLOSE: u16 = 111;
 
+    // deck · EVO tab fleet-pack link (v9): official 8-brain cloud copy /
+    // jsDelivr / GitHub raw / local file — whole-league hot-swap
+    pub const DK_F_P_OFFICIAL: u16 = 112;
+    pub const DK_F_P_JSDELIVR: u16 = 113;
+    pub const DK_F_P_GITHUB: u16 = 114;
+    pub const DK_F_PICK: u16 = 115;
+
     // deck · UNITS tab drivers (v8)
     pub const DK_DRV_ALL: u16 = 97;
     pub const DK_DRV_FOCUS: u16 = 98;
