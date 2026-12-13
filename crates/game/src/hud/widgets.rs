@@ -20,6 +20,7 @@
 use macroquad::prelude::*;
 use tanksim::Vec2 as TVec;
 
+use crate::i18n::Bi;
 use crate::theme::*;
 use crate::App;
 
@@ -85,6 +86,7 @@ pub mod wid {
     // deck · UNITS tab
     pub const DK_SPAWN: u16 = 60;
     pub const DK_REVIVE: u16 = 61;
+    pub const DK_DRIVE: u16 = 62; // easy / classic human drive mode
 
     // deck · TUNE tab
     pub const DK_TUNE_RESET: u16 = 63;
@@ -110,6 +112,13 @@ pub mod wid {
     pub fn dk_heat(i: u8) -> u16 {
         DK_W_HEAT0 + i as u16
     }
+    // model-link presets: official cloud / jsDelivr / GitHub raw / custom
+    // URL (opens the safe DOM dialog) / local file
+    pub const DK_W_P_OFFICIAL: u16 = 92;
+    pub const DK_W_P_JSDELIVR: u16 = 93;
+    pub const DK_W_P_GITHUB: u16 = 94;
+    pub const DK_W_P_CUSTOM: u16 = 95;
+    pub const DK_W_P_FILE: u16 = 96;
 
     // deck chrome
     pub const DK_CLOSE: u16 = 90;
@@ -241,30 +250,29 @@ impl Ui {
 }
 
 // ---------------------------------------------------------------------------
-// Shared control chrome
+// Shared control chrome — classical paper buttons with 黛青 hover discipline
 // ---------------------------------------------------------------------------
 
 /// Button corner-radius (fraction of half the min side) and height.
 pub const BTN_R: f32 = 0.26;
 pub const BTN_H: f32 = 40.0;
 
-/// Base chrome for a clickable control: background, border, hover halo and
-/// press flash — one look for the whole HUD.
+/// Base chrome for a clickable control: paper ground, ink hairline, hover
+/// wash and press flash — one look for the whole HUD.
 pub fn btn_bg(app: &App, p: &Painter, id: u16, r: Rect, active: bool) {
     let hov = app.ui.hovered(id);
     let press = app.ui.press_of(id);
     let bg = if active {
-        col(C_BTN_ACTIVE, 0.96)
+        col(C_BTN_ACTIVE, 0.98)
     } else if hov {
-        col(C_BTN_HOVER, 0.97)
+        col(C_BTN_HOVER, 0.99)
     } else {
-        col(C_BTN_BG, 0.92)
+        col(C_BTN_BG, 0.96)
     };
     p.round_rect(r.x, r.y, r.w, r.h, BTN_R, bg);
     if hov {
-        // crisp inner border + faint outer halo = the hover glow
-        p.round_lines(r.x, r.y, r.w, r.h, BTN_R, 1.4, col(C_CYAN, 0.45));
-        p.round_lines(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, BTN_R, 1.0, col(C_CYAN, 0.13));
+        p.round_lines(r.x, r.y, r.w, r.h, BTN_R, 1.6, col(C_CYAN, 0.7));
+        p.round_lines(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, BTN_R, 1.0, col(C_CYAN, 0.16));
     } else {
         p.round_lines(
             r.x,
@@ -273,89 +281,200 @@ pub fn btn_bg(app: &App, p: &Painter, id: u16, r: Rect, active: bool) {
             r.h,
             BTN_R,
             1.0,
-            if active { col(C_CYAN, 0.55) } else { col(C_BORDER, 0.9) },
+            if active { col(C_CYAN, 0.75) } else { col(C_BORDER, 0.95) },
         );
     }
-    // top catch-light — the 1px sheen that makes the chrome read as glass
+    // top catch-light — a thin paper sheen
     p.line(
         r.x + 4.0,
-        r.y + 1.0,
+        r.y + 1.2,
         r.x + r.w - 4.0,
-        r.y + 1.0,
+        r.y + 1.2,
         1.0,
-        Color::new(1.0, 1.0, 1.0, if hov { 0.10 } else { 0.05 }),
+        Color::new(1.0, 1.0, 1.0, if hov { 0.5 } else { 0.28 }),
     );
     if press > 0.0 {
-        p.round_rect(r.x, r.y, r.w, r.h, BTN_R, Color::new(0.62, 0.92, 1.0, 0.24 * press));
+        p.round_rect(r.x, r.y, r.w, r.h, BTN_R, Color::new(0.29, 0.44, 0.53, 0.20 * press));
     }
 }
 
-/// Compact row button used inside the control deck (smaller chrome, same
-/// hover/press discipline). Registers itself for hit-testing.
-pub fn row_btn(app: &mut App, p: &Painter, id: u16, r: Rect, label: &str, active: bool) {
+/// Deck row button — bilingual two-line chrome (CN lead, EN caption),
+/// registers itself for hit-testing.
+pub fn row_btn(app: &mut App, p: &Painter, id: u16, r: Rect, label: &Bi, active: bool) {
     app.ui.reg(id, r);
     let hov = app.ui.hovered(id);
     let press = app.ui.press_of(id);
     let bg = if active {
-        col(C_BTN_ACTIVE, 0.97)
+        col(C_BTN_ACTIVE, 0.98)
     } else if hov {
-        col(C_BTN_HOVER, 0.97)
+        col(C_BTN_HOVER, 0.99)
     } else {
-        col(0x0A1019, 0.95)
+        col(0xEDE7D9, 0.97)
     };
-    p.round_rect(r.x, r.y, r.w, r.h, 0.2, bg);
+    p.round_rect(r.x, r.y, r.w, r.h, 0.22, bg);
     p.round_lines(
         r.x,
         r.y,
         r.w,
         r.h,
-        0.2,
-        1.0,
+        0.22,
+        1.1,
         if active {
-            col(C_CYAN, 0.55)
+            col(C_CYAN, 0.75)
         } else if hov {
-            col(C_CYAN, 0.4)
+            col(C_CYAN, 0.6)
         } else {
-            col(C_BORDER, 0.95)
+            col(C_BORDER, 1.0)
         },
     );
     if press > 0.0 {
-        p.round_rect(r.x, r.y, r.w, r.h, 0.2, Color::new(0.62, 0.92, 1.0, 0.22 * press));
+        p.round_rect(r.x, r.y, r.w, r.h, 0.22, Color::new(0.29, 0.44, 0.53, 0.20 * press));
+    }
+    // CN at centre, EN as the small caption beneath
+    let cn_y = r.y + r.h * 0.5 - 16.0;
+    let en_y = cn_y + 17.0;
+    p.text_center(
+        &app.fonts.semi,
+        label.cn,
+        r.x + r.w * 0.5,
+        cn_y,
+        14.5,
+        col(C_TEXT, if active { 0.98 } else { 0.9 }),
+    );
+    p.text_center(
+        &app.fonts.mono,
+        label.en,
+        r.x + r.w * 0.5,
+        en_y,
+        8.5,
+        col(C_DIM, 0.95),
+    );
+}
+
+/// Compact single-line deck button (for pure-numeral chips like speed steps).
+pub fn chip_btn(app: &mut App, p: &Painter, id: u16, r: Rect, label: &str, active: bool, size: f32) {
+    app.ui.reg(id, r);
+    let hov = app.ui.hovered(id);
+    let press = app.ui.press_of(id);
+    let bg = if active {
+        col(C_BTN_ACTIVE, 0.98)
+    } else if hov {
+        col(C_BTN_HOVER, 0.99)
+    } else {
+        col(0xEDE7D9, 0.97)
+    };
+    p.round_rect(r.x, r.y, r.w, r.h, 0.22, bg);
+    p.round_lines(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        0.22,
+        1.1,
+        if active {
+            col(C_CYAN, 0.75)
+        } else if hov {
+            col(C_CYAN, 0.6)
+        } else {
+            col(C_BORDER, 1.0)
+        },
+    );
+    if press > 0.0 {
+        p.round_rect(r.x, r.y, r.w, r.h, 0.22, Color::new(0.29, 0.44, 0.53, 0.20 * press));
     }
     p.text_center(
         &app.fonts.mono,
         label,
         r.x + r.w * 0.5,
-        r.y + r.h * 0.5 - 6.5,
-        11.0,
+        r.y + r.h * 0.5 - size * 0.62,
+        size,
         col(C_TEXT, if active { 0.98 } else { 0.88 }),
     );
 }
 
-/// Toggle row with a glowing checkbox. Registers the whole row.
-pub fn toggle_row(app: &mut App, p: &Painter, id: u16, x: f32, y: f32, w: f32, on: bool, label: &str) {
-    app.ui.reg(id, Rect::new(x, y, w, 24.0));
+/// Bilingual two-line chip: CN lead + EN caption (quality tiers etc.).
+pub fn chip_btn_bi(app: &mut App, p: &Painter, id: u16, r: Rect, cn: &str, en: &str, active: bool) {
+    app.ui.reg(id, r);
     let hov = app.ui.hovered(id);
     let press = app.ui.press_of(id);
-    let c = if on { col(C_GREEN, 0.95) } else { col(C_DIM, 0.85) };
-    // checkbox
-    p.rect_lines(x, y + 4.0, 14.0, 14.0, 1.1, if hov { col(C_CYAN, 0.7) } else { c });
-    if on {
-        p.rect(x + 3.5, y + 7.5, 7.0, 7.0, col(C_GREEN, 0.9));
-    }
-    p.text(
-        &app.fonts.mono,
-        label,
-        x + 24.0,
-        y + 5.0,
-        10.0,
-        col(C_TEXT, if on { 0.9 } else { 0.7 }),
+    let bg = if active {
+        col(C_BTN_ACTIVE, 0.98)
+    } else if hov {
+        col(C_BTN_HOVER, 0.99)
+    } else {
+        col(0xEDE7D9, 0.97)
+    };
+    p.round_rect(r.x, r.y, r.w, r.h, 0.22, bg);
+    p.round_lines(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        0.22,
+        1.1,
+        if active {
+            col(C_CYAN, 0.75)
+        } else if hov {
+            col(C_CYAN, 0.6)
+        } else {
+            col(C_BORDER, 1.0)
+        },
     );
     if press > 0.0 {
-        p.rect_lines(x, y + 4.0, 14.0, 14.0, 1.4, Color::new(1.0, 1.0, 1.0, 0.5 * press));
+        p.round_rect(r.x, r.y, r.w, r.h, 0.22, Color::new(0.29, 0.44, 0.53, 0.20 * press));
+    }
+    p.text_center(
+        &app.fonts.semi,
+        cn,
+        r.x + r.w * 0.5,
+        r.y + r.h * 0.5 - 15.0,
+        14.0,
+        col(C_TEXT, if active { 0.98 } else { 0.88 }),
+    );
+    p.text_center(
+        &app.fonts.mono,
+        en,
+        r.x + r.w * 0.5,
+        r.y + r.h * 0.5 + 3.5,
+        8.5,
+        col(C_DIM, if active { 0.98 } else { 0.92 }),
+    );
+}
+
+/// Toggle row with a glowing checkbox. Registers the whole row.
+/// Label is bilingual: CN lead + EN caption inline.
+pub fn toggle_row(app: &mut App, p: &Painter, id: u16, x: f32, y: f32, w: f32, on: bool, label: &Bi) {
+    app.ui.reg(id, Rect::new(x, y, w, 34.0));
+    let hov = app.ui.hovered(id);
+    let press = app.ui.press_of(id);
+    let c = if on { col(C_GREEN, 0.95) } else { col(C_DIM, 0.9) };
+    // checkbox — a classical open square that fills when on
+    p.rect_lines(x, y + 6.0, 18.0, 18.0, 1.3, if hov { col(C_CYAN, 0.8) } else { c });
+    if on {
+        p.rect(x + 4.5, y + 10.5, 9.0, 9.0, col(C_GREEN, 0.92));
+    }
+    p.text(
+        &app.fonts.semi,
+        label.cn,
+        x + 30.0,
+        y + 6.0,
+        14.5,
+        col(C_TEXT, if on { 0.95 } else { 0.75 }),
+    );
+    let cn_w = p.text_w(&app.fonts.semi, label.cn, 14.5);
+    p.text(
+        &app.fonts.mono,
+        label.en,
+        x + 30.0 + cn_w + 8.0,
+        y + 11.0,
+        8.5,
+        col(C_DIM, 0.95),
+    );
+    if press > 0.0 {
+        p.rect_lines(x, y + 6.0, 18.0, 18.0, 1.7, Color::new(0.29, 0.44, 0.53, 0.6 * press));
     }
     if hov {
-        p.line(x + 24.0, y + 20.0, x + 24.0 + 130.0, y + 20.0, 1.0, col(C_CYAN, 0.16));
+        p.line(x + 30.0, y + 29.0, x + 30.0 + 150.0, y + 29.0, 1.0, col(C_CYAN, 0.28));
     }
 }
 
@@ -397,7 +516,7 @@ pub fn icon_terminal(p: &Painter, cx: f32, cy: f32, s: f32, c: Color) {
 
 /// Camera body + lens.
 pub fn icon_cam(p: &Painter, cx: f32, cy: f32, s: f32, c: Color) {
-    p.round_rect(cx - s * 0.52, cy - s * 0.34, s * 1.04, s * 0.72, 0.25, Color::new(c.r, c.g, c.b, 0.25));
+    p.round_rect(cx - s * 0.52, cy - s * 0.34, s * 1.04, s * 0.72, 0.25, Color::new(c.r, c.g, c.b, 0.22));
     p.round_lines(cx - s * 0.52, cy - s * 0.34, s * 1.04, s * 0.72, 0.25, 1.2, c);
     p.circle_lines(cx, cy, s * 0.2, 1.2, c);
     p.rect(cx - s * 0.12, cy - s * 0.48, s * 0.24, s * 0.16, c);
@@ -416,7 +535,7 @@ pub fn icon_eye(p: &Painter, cx: f32, cy: f32, s: f32, c: Color) {
 }
 
 pub fn icon_speaker(p: &Painter, cx: f32, cy: f32, s: f32, on: bool) {
-    let c = if on { col(C_CYAN, 0.9) } else { col(C_DIMMER, 0.9) };
+    let c = if on { col(C_CYAN, 0.95) } else { col(C_DIMMER, 0.95) };
     p.tri(
         TVec::new(cx - s * 0.5, cy - s * 0.2),
         TVec::new(cx - s * 0.18, cy - s * 0.2),
@@ -430,7 +549,7 @@ pub fn icon_speaker(p: &Painter, cx: f32, cy: f32, s: f32, on: bool) {
         p.line(cx + s * 0.22, cy + s * 0.04, cx + s * 0.42, cy - s * 0.2, 1.2, c);
         p.line(cx + s * 0.22, cy + s * 0.04, cx + s * 0.42, cy + s * 0.28, 1.2, c);
     } else {
-        p.line(cx - s * 0.55, cy - s * 0.38, cx + s * 0.5, cy + s * 0.42, 1.4, col(C_RED, 0.8));
+        p.line(cx - s * 0.55, cy - s * 0.38, cx + s * 0.5, cy + s * 0.42, 1.4, col(C_RED, 0.85));
     }
 }
 
@@ -459,9 +578,12 @@ pub fn icon_restart(p: &Painter, cx: f32, cy: f32, s: f32, c: Color) {
 // Panel chrome
 // ---------------------------------------------------------------------------
 
-/// The control-deck backdrop: dark glass plate with a cyan top edge.
+/// The control-deck backdrop: paper plate with a 黛青 top hairline and
+/// ink-wash drop shadow edge.
 pub fn deck_plate(p: &Painter, x: f32, y: f32, w: f32, h: f32) {
-    p.round_rect(x, y, w, h, 0.05, col(C_DECK_BG, 0.93));
-    p.round_lines(x, y, w, h, 0.05, 1.2, col(C_CYAN, 0.35));
-    p.line(x + 14.0, y, x + w - 14.0, y, 1.2, col(C_CYAN, 0.28));
+    // soft ink shadow under the plate (drawn as a slightly offset paper-dark wash)
+    p.round_rect(x + 2.5, y + 3.0, w, h, 0.05, Color::new(0.62, 0.57, 0.47, 0.25));
+    p.round_rect(x, y, w, h, 0.05, col(C_DECK_BG, 0.97));
+    p.round_lines(x, y, w, h, 0.05, 1.4, col(C_BORDER, 1.0));
+    p.line(x + 16.0, y, x + w - 16.0, y, 1.6, col(C_CYAN, 0.55));
 }

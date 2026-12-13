@@ -21,18 +21,19 @@ pub enum Tun {
 }
 
 impl Tun {
-    pub fn label(self) -> &'static str {
+    /// Bilingual label: (CN, EN).
+    pub fn label(self) -> (&'static str, &'static str) {
         match self {
-            Tun::MaxSpeed => "max speed",
-            Tun::BulletDamage => "shell dmg",
-            Tun::BulletSpeed => "shell speed",
-            Tun::FireCooldown => "reload",
-            Tun::TurretRate => "turret rate",
-            Tun::TurnRate => "turn rate",
-            Tun::TankHp => "hull hp",
-            Tun::DashBoost => "dash boost",
-            Tun::EmpRadius => "emp radius",
-            Tun::RespawnDelay => "respawn",
+            Tun::MaxSpeed => ("极速", "MAX SPD"),
+            Tun::BulletDamage => ("弹伤", "SHELL DMG"),
+            Tun::BulletSpeed => ("弹速", "SHELL SPD"),
+            Tun::FireCooldown => ("装填", "RELOAD"),
+            Tun::TurretRate => ("炮速", "TURRET"),
+            Tun::TurnRate => ("转向", "TURN"),
+            Tun::TankHp => ("车甲", "HULL HP"),
+            Tun::DashBoost => ("冲刺", "DASH"),
+            Tun::EmpRadius => ("雷圈", "EMP R"),
+            Tun::RespawnDelay => ("重生", "RESPAWN"),
         }
     }
     pub fn range(self) -> (f32, f32) {
@@ -103,12 +104,32 @@ pub enum Quality {
 }
 
 impl Quality {
-    pub fn label(self) -> &'static str {
+    /// Bilingual tier label: (CN, EN).
+    pub fn label(self) -> (&'static str, &'static str) {
         match self {
-            Quality::Auto => "AUTO",
-            Quality::High => "HIGH",
-            Quality::Balanced => "BALANCED",
-            Quality::Lite => "LITE",
+            Quality::Auto => ("自适", "AUTO"),
+            Quality::High => ("高", "HIGH"),
+            Quality::Balanced => ("中", "BALANCED"),
+            Quality::Lite => ("简", "LITE"),
+        }
+    }
+}
+
+/// How the human drives their tank: the v7 answer to "操控能力很烂".
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DriveMode {
+    /// 易驾 — WASD/arrows name a direction; the hull turns to face it and
+    /// rolls. Feels like pointing, not wrestling a skid-steer.
+    Easy,
+    /// 经典 — classic tank pedals: W/S throttle, A/D steer.
+    Classic,
+}
+
+impl DriveMode {
+    pub fn toggle(self) -> Self {
+        match self {
+            DriveMode::Easy => DriveMode::Classic,
+            DriveMode::Classic => DriveMode::Easy,
         }
     }
 }
@@ -136,6 +157,8 @@ pub struct DevState {
     pub show_fps: bool,
     /// Slider currently being dragged.
     pub sel_slider: Option<u8>,
+    /// Human drive mode (easy / classic) — easy by default.
+    pub drive: DriveMode,
     /// AUTO governor cooldown (seconds between tier changes).
     auto_timer: f32,
 }
@@ -156,6 +179,7 @@ impl DevState {
             resolved: 0,
             show_fps: true,
             sel_slider: None,
+            drive: DriveMode::Easy,
             auto_timer: 0.0,
         }
     }

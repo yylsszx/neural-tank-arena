@@ -1,52 +1,135 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#04070d" />
+  <meta name="theme-color" content="#f1ece0" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Neural Tank Arena — Autonomous Armored Division</title>
-  <meta name="description" content="Eight tanks. Eight independently evolved neural policies. A real-time autonomous battle simulation written in Rust and compiled to WebAssembly." />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>神经演武场 · Neural Tank Arena</title>
+  <meta name="description" content="八车八脑，无人之阵。Eight tanks, eight evolved neural policies — a real-time autonomous battle in Rust/WebAssembly. 中英双语 · 古典淡雅界面。" />
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
   <canvas id="glcanvas" tabindex="1"></canvas>
 
+  <!-- 启幕 · classical bilingual boot ------------------------------------ -->
   <div id="boot">
-    <div class="grid"></div>
-    <div class="glow"></div>
+    <div class="grain"></div>
+    <div class="wash"></div>
     <div class="boot-inner">
-      <div class="mark">
-        <span class="ring r1"></span>
-        <span class="ring r2"></span>
-        <span class="core"></span>
-      </div>
-      <div class="kicker">EPIC NEURAL WARFARE</div>
-      <h1>NEURAL TANK ARENA</h1>
-      <div class="rule"><i></i><span></span><i></i></div>
-      <p class="sub">EIGHT TANKS&nbsp;&nbsp;·&nbsp;&nbsp;EIGHT BRAINS&nbsp;&nbsp;·&nbsp;&nbsp;ZERO HUMANS</p>
+      <div class="seal" aria-hidden="true"><span>演</span><span>武</span></div>
+      <h1>神经演武场</h1>
+      <div class="en-title">NEURAL TANK ARENA</div>
+      <div class="rule"><i></i><span>八车八脑 · 无人之阵</span><i></i></div>
+      <p class="sub">EIGHT TANKS · EIGHT BRAINS · ZERO HUMANS</p>
       <div class="progress"><div class="bar"></div></div>
-      <div class="status">CALIBRATING NEURAL CORES</div>
-      <div class="meta">RUST / WEBASSEMBLY · TIERED CONE VISION · FIVE NEURAL SKILLS · WARDEN ORDER-KEEPER · CLOUD-DELIVERED MODEL · LIVE SELF-EVOLUTION · TABBED COMMAND DECK · TABLET TOUCH CONTROLS · CLOUDFLARE EDGE</div>
+      <div class="status">校准神经核 · CALIBRATING NEURAL CORES</div>
+      <div class="meta">
+        RUST / WEBASSEMBLY · 分层视锥 TIERED VISION · 五技能 FIVE SKILLS ·
+        守卫小模型 WARDEN MODEL · 云端下发 CLOUD-DELIVERED · 天演 LIVE EVOLUTION ·
+        指挥台 COMMAND DECK
+      </div>
     </div>
     <div class="corners"><i></i><i></i><i></i><i></i></div>
+  </div>
+
+  <!-- 模型接入 · the safe model-link dialog ------------------------------- -->
+  <div id="modelDialog" class="dialog" hidden>
+    <div class="dialog-card">
+      <header>
+        <div class="d-seal" aria-hidden="true">模</div>
+        <div>
+          <h2>模型接入</h2>
+          <div class="d-en">MODEL LINK · 守卫小模型 WARDEN BRAIN</div>
+        </div>
+        <button id="mClose" class="d-close" aria-label="关闭 CLOSE">✕</button>
+      </header>
+
+      <p class="d-explain">
+        守卫所用者，<b>非语言大模型（LLM）</b>，乃一具微型多层感知机
+        （94-144-9 · 约 1.3 万参数 · 数十 KB），以 PPO 自博弈训练，单次决策仅数微秒。
+        <span class="d-explain-en">
+          A tiny 94-144-9 MLP policy — not an LLM. ~13k params, PPO-trained,
+          microsecond decisions. Any HTTPS BrainPack JSON link can drive it.
+        </span>
+      </p>
+
+      <h3>推荐预设 · PRESETS</h3>
+      <div class="presets">
+        <div class="preset">
+          <div class="p-name">官方云端 <span>OFFICIAL · 本站</span></div>
+          <div class="p-url">./guardian.json（同源，最稳妥）</div>
+          <button class="p-btn" data-url="./guardian.json">接入 LINK</button>
+        </div>
+        <div class="preset">
+          <div class="p-name">云册 CDN <span>JSDELIVR</span></div>
+          <div class="p-url">cdn.jsdelivr.net/gh/yylsszx/neural-tank-arena</div>
+          <button class="p-btn" data-url="https://cdn.jsdelivr.net/gh/yylsszx/neural-tank-arena@main/assets/guardian.json">接入 LINK</button>
+        </div>
+        <div class="preset">
+          <div class="p-name">仓库原本 <span>GITHUB RAW</span></div>
+          <div class="p-url">raw.githubusercontent.com/yylsszx/…</div>
+          <button class="p-btn" data-url="https://raw.githubusercontent.com/yylsszx/neural-tank-arena/main/assets/guardian.json">接入 LINK</button>
+        </div>
+      </div>
+
+      <h3>自定网址 · CUSTOM URL</h3>
+      <div class="url-row">
+        <input id="mUrl" type="text" inputmode="url" spellcheck="false"
+               placeholder="https://…/guardian.json" autocomplete="off" />
+        <button id="mApply" class="p-btn wide">载入 LOAD</button>
+      </div>
+      <div id="mMsg" class="d-msg" hidden></div>
+      <ul class="d-rules">
+        <li>仅接 HTTPS 直链 · HTTPS-only links</li>
+        <li>无需账号或密钥 · no account, no API key</li>
+        <li>文件 ≤ 512KB，形状 94-144-9 自动校验 · auto shape check</li>
+        <li>网址中含疑似密钥将被拒 · URLs carrying tokens are rejected</li>
+      </ul>
+
+      <h3>本地文件 · LOCAL FILE</h3>
+      <div class="url-row">
+        <button id="mFile" class="p-btn wide">择本地 JSON 文件 PICK FILE</button>
+      </div>
+
+      <footer>
+        开放平台 · OPEN PLATFORMS:
+        <a href="https://github.com/yylsszx/neural-tank-arena" target="_blank" rel="noopener noreferrer">GitHub 仓库</a> ·
+        <a href="https://www.jsdelivr.com/" target="_blank" rel="noopener noreferrer">jsDelivr</a> ·
+        <a href="https://neural-tank-arena.pages.dev/" target="_blank" rel="noopener noreferrer">Cloudflare Pages</a>
+        <span class="d-foot-en">
+          Train your own with <code>cargo run -p train -- --mode warden</code>,
+          host the JSON anywhere open, paste the link.
+        </span>
+      </footer>
+    </div>
   </div>
 
   <script src="./mq_js_bundle.js"></script>
   <input type="file" id="guardianFile" accept="application/json,.json" style="display:none" />
   <script>
-    // --- Neural Tank Arena persistence + model-delivery plugin --------
-    // Exposes localStorage, the ?guardian=<url> hook and a file picker
-    // to the wasm module through the official miniquad plugin interface.
-    // Backs the live self-evolution and the Warden's hot-swappable brain.
+    // --- Neural Tank Arena persistence + model-delivery plugin ----------
+    // Exposes localStorage, the ?guardian=<url> hook, a file picker and a
+    // safe model-link dialog to the wasm module through the official
+    // miniquad plugin interface. Backs the live self-evolution and the
+    // Warden's hot-swappable brain.
     (function () {
       if (typeof miniquad_add_plugin !== "function") return;
       var KEY = "nta_evolved_v4";
+      var URL_KEY = "nta_guardian_url";
+      var pendingModel = null;
+      var pendingUrl = null;
       function decode(ptr, len) {
         return new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+      }
+      function encodeInto(ptr, cap, text) {
+        var bytes = new TextEncoder().encode(text);
+        if (bytes.length > cap) return -2;
+        new Uint8Array(wasm_memory.buffer, ptr, bytes.length).set(bytes);
+        return bytes.length;
       }
       miniquad_add_plugin({
         register_plugin: function (importObject) {
@@ -57,10 +140,7 @@
             var s;
             try { s = localStorage.getItem(KEY); } catch (e) { s = null; }
             if (s == null) return -1;
-            var bytes = new TextEncoder().encode(s);
-            if (bytes.length > cap) return -2;
-            new Uint8Array(wasm_memory.buffer, ptr, bytes.length).set(bytes);
-            return bytes.length;
+            return encodeInto(ptr, cap, s);
           };
           importObject.env.nta_clear = function () {
             try { localStorage.removeItem(KEY); } catch (e) {}
@@ -88,14 +168,10 @@
             try {
               var url = new URLSearchParams(location.search).get("guardian") || "";
               if (!url) return -1;
-              var bytes = new TextEncoder().encode(url);
-              if (bytes.length > cap) return -2;
-              new Uint8Array(wasm_memory.buffer, ptr, bytes.length).set(bytes);
-              return bytes.length;
+              return encodeInto(ptr, cap, url);
             } catch (e) { return -1; }
           };
           // Open the local model-file picker (dev console button).
-          var pendingModel = null;
           var fileInput = document.getElementById("guardianFile");
           if (fileInput) {
             fileInput.addEventListener("change", function () {
@@ -113,13 +189,78 @@
           // Poll the picked model text into wasm memory (once).
           importObject.env.nta_poll_model = function (ptr, cap) {
             if (pendingModel == null) return -1;
-            var bytes = new TextEncoder().encode(pendingModel);
+            var n = encodeInto(ptr, cap, pendingModel);
             pendingModel = null;
-            if (bytes.length > cap) return -2;
-            new Uint8Array(wasm_memory.buffer, ptr, bytes.length).set(bytes);
-            return bytes.length;
+            return n;
+          };
+          // Poll a dialog-chosen model URL into wasm memory (once).
+          importObject.env.nta_poll_url = function (ptr, cap) {
+            if (pendingUrl == null) return -1;
+            var n = encodeInto(ptr, cap, pendingUrl);
+            pendingUrl = null;
+            return n;
+          };
+          // Open the safe model-link dialog (wasm button / preset).
+          importObject.env.nta_open_link_dialog = function () {
+            var d = document.getElementById("modelDialog");
+            if (!d) return;
+            d.hidden = false;
+            var inp = document.getElementById("mUrl");
+            if (inp && !inp.value) {
+              try { inp.value = localStorage.getItem(URL_KEY) || ""; } catch (e) {}
+            }
           };
         },
+      });
+
+      // --- model-link dialog wiring (page side, all validation here) -----
+      function msg(text, bad) {
+        var el = document.getElementById("mMsg");
+        if (!el) return;
+        el.hidden = false;
+        el.textContent = text;
+        el.className = "d-msg" + (bad ? " bad" : "");
+      }
+      function looksLikeSecret(u) {
+        return /(sk-|api[_-]?key|token=|secret|password=|Bearer)/i.test(u);
+      }
+      function applyUrl(url) {
+        if (looksLikeSecret(url)) {
+          msg("网址中疑似含有密钥，为安全起见已拒绝。请勿在 URL 中携带任何密钥。 · Refused: the URL appears to carry a secret/token. Keys never belong in a link.", true);
+          return;
+        }
+        pendingUrl = url;
+        try { localStorage.setItem(URL_KEY, url); } catch (e) {}
+        var d = document.getElementById("modelDialog");
+        if (d) d.hidden = true;
+      }
+      document.addEventListener("DOMContentLoaded", function () {
+        var d = document.getElementById("modelDialog");
+        if (!d) return;
+        document.getElementById("mClose").addEventListener("click", function () { d.hidden = true; });
+        d.addEventListener("click", function (ev) { if (ev.target === d) d.hidden = true; });
+        Array.prototype.forEach.call(d.querySelectorAll(".p-btn[data-url]"), function (b) {
+          b.addEventListener("click", function () { applyUrl(b.getAttribute("data-url")); });
+        });
+        document.getElementById("mApply").addEventListener("click", function () {
+          var inp = document.getElementById("mUrl");
+          var url = (inp.value || "").trim();
+          if (!url) { msg("请先填写网址 · Enter a URL first.", true); return; }
+          if (!/^https:\/\//i.test(url)) {
+            msg("仅接受 https:// 开头的直链（安全要求）。 · Only https:// links are accepted (safety).", true);
+            return;
+          }
+          if (url.length > 512) { msg("网址过长 · URL too long.", true); return; }
+          applyUrl(url);
+        });
+        document.getElementById("mFile").addEventListener("click", function () {
+          if (fileInput) fileInput.click();
+          d.hidden = true;
+        });
+        // Esc closes the dialog.
+        document.addEventListener("keydown", function (ev) {
+          if (ev.key === "Escape" && !d.hidden) d.hidden = true;
+        });
       });
     })();
   </script>
@@ -138,7 +279,7 @@
       try {
         load("game.wasm");
       } catch (e) {
-        statusEl.textContent = "WASM BOOT FAILED — SEE CONSOLE";
+        statusEl.textContent = "WASM 启动失败，请看控制台 · WASM BOOT FAILED — SEE CONSOLE";
         console.error(e);
       }
       var poll = setInterval(function () {
@@ -146,12 +287,12 @@
         var elapsed = performance.now() - t0;
         if (c && (c.width > 320 || elapsed > 4200)) {
           clearInterval(poll);
-          statusEl.textContent = "NEURAL LINK ESTABLISHED";
+          statusEl.textContent = "神经链路已通 · NEURAL LINK ESTABLISHED";
           reveal();
         }
         if (elapsed > 15000) {
           clearInterval(poll);
-          if (!done) statusEl.textContent = "BOOT TIMEOUT — RELOAD TO RETRY";
+          if (!done) statusEl.textContent = "启动逾时，请重载再试 · BOOT TIMEOUT — RELOAD TO RETRY";
         }
       }, 120);
     })();

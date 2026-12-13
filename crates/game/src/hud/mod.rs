@@ -1,4 +1,4 @@
-//! v6 HUD — command bar, telemetry panel, control deck, overlays.
+//! v7 HUD — command bar, telemetry panel, control deck, overlays.
 //!
 //! One design principle throughout: **draw and hit-test share geometry by
 //! construction** (see `widgets`). Every action in the game funnels into
@@ -60,23 +60,26 @@ fn draw_tooltip(app: &App, p: &Painter) {
     }
     let Some(id) = app.ui.hover_id() else { return; };
     let Some(r) = app.ui.rect_of(id) else { return; };
-    let Some((title, key)) = header::tooltip(id) else { return; };
+    let Some((cn, en, key)) = header::tooltip(id) else { return; };
 
-    // card above the control (below if there is no room)
-    let text_w = p.text_w(&app.fonts.mono, title, 10.0).max(p.text_w(&app.fonts.mono, key, 8.0));
-    let card_w = text_w + 44.0;
-    let card_h = 34.0;
-    let mut cx = (r.x + r.w * 0.5 - card_w * 0.5).clamp(10.0, BASE_W - card_w - 10.0);
+    // paper card above the control (below if there is no room)
+    let cn_w = p.text_w(&app.fonts.semi, cn, 13.0);
+    let en_w = p.text_w(&app.fonts.mono, en, 7.0);
+    let kw = p.text_w(&app.fonts.mono, key, 7.5);
+    let text_w = cn_w.max(en_w).max(kw);
+    let card_w = text_w + 28.0;
+    let card_h = 52.0;
+    let cx = (r.x + r.w * 0.5 - card_w * 0.5).clamp(10.0, BASE_W - card_w - 10.0);
     let mut cy = r.y - card_h - 8.0;
     if cy < HEADER_H {
         cy = r.y + r.h + 8.0;
     }
-    let _ = &mut cx;
-    p.round_rect(cx, cy, card_w, card_h, 0.18, col(0x060B14, 0.96));
-    p.round_lines(cx, cy, card_w, card_h, 0.18, 1.0, col(C_CYAN, 0.4));
-    p.rect(cx, cy + 5.0, 2.0, card_h - 10.0, col(C_CYAN, 0.7));
-    p.text(&app.fonts.semi, title, cx + 12.0, cy + 5.0, 11.0, col(C_TEXT, 0.95));
-    p.text(&app.fonts.mono, key, cx + 12.0, cy + 19.0, 8.0, col(C_DIM, 0.95));
+    p.round_rect(cx, cy, card_w, card_h, 0.18, col(0xF8F5EC, 0.98));
+    p.round_lines(cx, cy, card_w, card_h, 0.18, 1.0, col(C_CYAN, 0.5));
+    p.rect(cx, cy + 6.0, 2.5, card_h - 12.0, col(C_CYAN, 0.8));
+    p.text(&app.fonts.semi, cn, cx + 12.0, cy + 5.0, 13.0, col(C_TEXT, 0.98));
+    p.text(&app.fonts.mono, en, cx + 12.0, cy + 22.0, 7.0, col(C_DIM, 0.95));
+    p.text(&app.fonts.mono, key, cx + 12.0, cy + 34.0, 7.5, col(C_CYAN, 0.95));
 }
 
 // ---------------------------------------------------------------------------
@@ -120,6 +123,7 @@ pub fn key_wid(code: KeyCode) -> Option<u16> {
         KeyCode::V => VISION,
         KeyCode::M => SOUND,
         KeyCode::R => RESTART,
+        KeyCode::U => DK_DRIVE, // 易驾 / 经典 human drive mode
         _ => return None,
     })
 }
@@ -203,6 +207,11 @@ fn activate_deck(app: &mut App, id: u16) {
                 t.respawn_timer = 0.0;
             }
         }
+        DK_DRIVE => {
+            // 易驾 / 经典 — the v7 control-feel switch
+            app.dev.drive = app.dev.drive.toggle();
+            app.click_sound();
+        }
         DK_VISION => app.dev.show_all_vision = !app.dev.show_all_vision,
         DK_OBS => app.dev.show_observations = !app.dev.show_observations,
         DK_GRID => app.dev.show_grid = !app.dev.show_grid,
@@ -215,7 +224,7 @@ fn activate_deck(app: &mut App, id: u16) {
                     tanksim::evolve::save_evolved_state(&json);
                     app.fx.float(
                         app.world.tanks[0].pos + tanksim::Vec2::new(0.0, -30.0),
-                        "EVOLUTION SAVED",
+                        "天演已存 · SAVED",
                         col(C_GREEN, 1.0),
                         10.0,
                     );
@@ -255,12 +264,28 @@ fn activate_deck(app: &mut App, id: u16) {
             if let (Some(w), Some(factory)) = (app.warden.as_mut(), factory) {
                 w.brain = factory;
                 w.source = "EMBEDDED";
-                w.origin = "compiled-in".to_string();
+                w.origin = "compiled-in 内嵌".to_string();
                 w.decisions = 0;
                 w.infer_us = 0.0;
             }
         }
         DK_W_PICK => crate::warden_pick_file(),
+        // ---- model-link presets (open platforms) ---------------------------
+        DK_W_P_OFFICIAL => {
+            // same-origin official cloud copy — the safest preset
+            app.warden_reload = true;
+        }
+        DK_W_P_JSDELIVR => {
+            app.warden_reload_url = Some(deck::JSDELIVR_GUARDIAN_URL.to_string());
+        }
+        DK_W_P_GITHUB => {
+            app.warden_reload_url = Some(deck::GITHUB_RAW_GUARDIAN_URL.to_string());
+        }
+        DK_W_P_CUSTOM => {
+            // open the safe DOM dialog (validation happens in the page)
+            crate::warden_open_link_dialog();
+        }
+        DK_W_P_FILE => crate::warden_pick_file(),
         _ => {
             // small button rows: speed steps, quality tiers, warden heat
             if let Some(i) = (DK_SPD0..DK_SPD0 + 5).contains(&id).then(|| (id - DK_SPD0) as u8) {

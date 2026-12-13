@@ -101,34 +101,54 @@ impl BattleCam {
     }
 }
 
-pub const C_BG: u32 = 0x04070D;
-pub const C_PANEL: u32 = 0x0A111D;
-pub const C_PANEL_2: u32 = 0x0C1523;
-pub const C_BORDER: u32 = 0x1B2A41;
-pub const C_TEXT: u32 = 0xE8F2FF;
-pub const C_DIM: u32 = 0x7286A0;
-pub const C_DIMMER: u32 = 0x435268;
-pub const C_CYAN: u32 = 0x3BE8FF;
-pub const C_ORANGE: u32 = 0xFF9F43;
-pub const C_RED: u32 = 0xFF5C6C;
-pub const C_GREEN: u32 = 0x6BFFA8;
-pub const C_BRICK: u32 = 0x9B5A3C;
+// ---------------------------------------------------------------------------
+// 古典淡雅 palette — silk-and-ink. The page reads like a scroll: warm paper
+// ground, ink text, celadon-steel accents; cinnabar and ochre only where the
+// battle asks for them. All hex values chosen at low saturation on purpose.
+// ---------------------------------------------------------------------------
 
-// ---- v6 HUD design tokens ----------------------------------------------
-// One shared set of button/deck colours instead of ad-hoc hexes scattered
-// through the drawing code: every control on screen uses exactly the same
-// chrome, so hover/active states read consistently everywhere.
-pub const C_BTN_BG: u32 = 0x0C1523;
-pub const C_BTN_HOVER: u32 = 0x152234;
-pub const C_BTN_ACTIVE: u32 = 0x123242;
-pub const C_DECK_BG: u32 = 0x060B14;
+/// 宣纸 — warm ivory page ground.
+pub const C_BG: u32 = 0xF1ECE0;
+/// 绢白 — raised panels/cards.
+pub const C_PANEL: u32 = 0xF8F5EC;
+/// 素笺 — card fill.
+pub const C_PANEL_2: u32 = 0xF2EDE1;
+/// 淡赭灰 — hairline borders.
+pub const C_BORDER: u32 = 0xC9BFA9;
+/// 浓墨 — primary text.
+pub const C_TEXT: u32 = 0x35322C;
+/// 灰墨 — secondary text.
+pub const C_DIM: u32 = 0x767061;
+/// 淡灰墨 — tertiary text.
+pub const C_DIMMER: u32 = 0x9A9484;
+/// 黛青 — the celadon-steel accent (highlights, active states, links).
+pub const C_CYAN: u32 = 0x4A7086;
+/// 赭石 — attention/heat.
+pub const C_ORANGE: u32 = 0xA06A3A;
+/// 朱砂 — danger/damage, muted cinnabar.
+pub const C_RED: u32 = 0xA33B32;
+/// 竹青 — positive/repair.
+pub const C_GREEN: u32 = 0x56734A;
+/// 墩褐 — brickwork.
+pub const C_BRICK: u32 = 0xA9714F;
 
+// ---- v7 control chrome (same tokens, classical values) --------------------
+/// 纸钮 — button ground.
+pub const C_BTN_BG: u32 = 0xEDE7D9;
+/// 素缎 — hover wash.
+pub const C_BTN_HOVER: u32 = 0xE2DAC8;
+/// 青瓷 — active/pressed wash.
+pub const C_BTN_ACTIVE: u32 = 0xD5DFD6;
+/// 云母 — deck plate.
+pub const C_DECK_BG: u32 = 0xF5F1E7;
+
+/// 八色车伍 — eight muted classical liveries: 青 赭 胭 苔 黛 缃 朱 松.
 pub const TANK_HEX: [u32; 8] = [
-    0x3BE8FF, 0xFF9F43, 0xFF5C9D, 0x9DFF6A, 0xB48CFF, 0xFFD23F, 0xFF5C5C, 0x4DFFC3,
+    0x51748A, 0x9C6134, 0x8F4A5C, 0x6C7A4F, 0x55628B, 0x97873C, 0x8C3A38, 0x4E7A6C,
 ];
 
-/// The Warden's order-keeper livery: cold steel-silver, worn by no brawler.
-pub const WARDEN_HEX: u32 = 0xBFD4F2;
+/// The Warden's order-keeper livery: 靛青官色, worn by no brawler.
+pub const WARDEN_HEX: u32 = 0x3F5566;
 
 #[inline]
 pub fn warden_col(a: f32) -> Color {
@@ -154,6 +174,15 @@ pub fn tank_color(i: usize) -> Color {
     col(TANK_HEX[i % TANK_HEX.len()], 1.0)
 }
 
+/// Paper wash for overlays that need to push ink text away.
+#[inline]
+pub fn paper_wash(a: f32) -> Color {
+    Color::new(0.965, 0.945, 0.905, a)
+}
+
+/// The font stack: 思源宋体 (Song-style serif, classical but never calligraphy)
+/// in three weights for voice, Share Tech Mono as the instrument dial for
+/// live numerals.
 pub struct Fonts {
     pub bold: Font,
     pub semi: Font,
@@ -165,19 +194,19 @@ impl Fonts {
     pub fn load() -> Self {
         let bold = load_ttf_font_from_bytes(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../assets/fonts/Rajdhani-Bold.ttf"
+            "/../../assets/fonts/SerifSC-Bold.ttf"
         )))
-        .expect("bold font");
+        .expect("bold serif font");
         let semi = load_ttf_font_from_bytes(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../assets/fonts/Rajdhani-SemiBold.ttf"
+            "/../../assets/fonts/SerifSC-SemiBold.ttf"
         )))
-        .expect("semibold font");
+        .expect("semibold serif font");
         let medium = load_ttf_font_from_bytes(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../assets/fonts/Rajdhani-Medium.ttf"
+            "/../../assets/fonts/SerifSC-Regular.ttf"
         )))
-        .expect("medium font");
+        .expect("regular serif font");
         let mono = load_ttf_font_from_bytes(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../assets/fonts/ShareTechMono-Regular.ttf"

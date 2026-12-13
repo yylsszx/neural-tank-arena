@@ -14,7 +14,7 @@
 
 use macroquad::prelude::*;
 use crate::theme::{
-    col, CamMode, View, ARENA_H, ARENA_W, ARENA_X, ARENA_Y, C_BORDER, C_CYAN, C_GREEN,
+    col, CamMode, View, ARENA_H, ARENA_W, ARENA_X, ARENA_Y, C_BORDER, C_CYAN, C_DIM, C_GREEN,
     C_ORANGE, C_RED, C_TEXT, Painter,
 };
 
@@ -26,7 +26,7 @@ pub const STICK_R: f32 = 92.0;
 const DEAD: f32 = 14.0;
 
 /// Skill button labels in SKILL order.
-pub const SKILL_LABELS: [&str; 5] = ["DASH", "SHLD", "FIX", "SMK", "EMP"];
+pub const SKILL_LABELS: [&str; 5] = ["疾行", "结界", "修缮", "烟幕", "雷殃"];
 
 /// Active virtual stick.
 struct Stick {
@@ -315,7 +315,7 @@ pub fn apply_drive(app: &App, throttle: &mut f32, steer: &mut f32, turret: &mut 
 // ---------------------------------------------------------------------------
 
 fn stick_base_color() -> Color {
-    Color::new(0.16, 0.28, 0.38, 0.35)
+    Color::new(0.29, 0.44, 0.53, 0.4)
 }
 
 pub fn draw_controls(app: &App, p: &Painter) {
@@ -325,7 +325,7 @@ pub fn draw_controls(app: &App, p: &Painter) {
     // move stick
     if let Some(s) = app.touch.move_stick.as_ref() {
         p.circle_lines(s.base.0, s.base.1, STICK_R, 2.0, stick_base_color());
-        p.circle_lines(s.base.0, s.base.1, STICK_R * 0.55, 1.0, Color::new(0.2, 0.4, 0.55, 0.4));
+        p.circle_lines(s.base.0, s.base.1, STICK_R * 0.55, 1.0, Color::new(0.29, 0.44, 0.53, 0.45));
         // knob, clamped to the ring
         let (dx, dy) = (s.pos.0 - s.base.0, s.pos.1 - s.base.1);
         let len = (dx * dx + dy * dy).sqrt();
@@ -334,16 +334,17 @@ pub fn draw_controls(app: &App, p: &Painter) {
             s.base.0 + dx * k,
             s.base.1 + dy * k,
             30.0,
-            Color::new(0.25, 0.62, 0.85, 0.5),
+            Color::new(0.29, 0.44, 0.53, 0.55),
         );
-        p.circle_lines(s.base.0 + dx * k, s.base.1 + dy * k, 30.0, 2.0, col(C_CYAN, 0.8));
+        p.circle_lines(s.base.0 + dx * k, s.base.1 + dy * k, 30.0, 2.0, col(C_CYAN, 0.85));
     } else {
         // hint ring in the left thumb zone (bright enough to read over
         // grass/terrain, still clearly secondary to the live stick)
         let (hx, hy) = (ARENA_X + 150.0, ARENA_Y + ARENA_H - 130.0);
-        p.circle_lines(hx, hy, 58.0, 1.6, col(C_CYAN, 0.30));
-        p.circle_lines(hx, hy, 44.0, 1.0, col(C_CYAN, 0.16));
-        p.text_center(&app.fonts.mono, "MOVE", hx, hy - 4.0, 10.0, col(C_TEXT, 0.55));
+        p.circle_lines(hx, hy, 58.0, 1.6, col(C_CYAN, 0.4));
+        p.circle_lines(hx, hy, 44.0, 1.0, col(C_CYAN, 0.22));
+        p.text_center(&app.fonts.semi, "驱动", hx, hy - 6.0, 13.0, col(C_TEXT, 0.6));
+        p.text_center(&app.fonts.mono, "MOVE", hx, hy + 10.0, 7.0, col(C_DIM, 0.7));
     }
     // aim stick hint / active
     if let Some(s) = app.touch.aim_stick.as_ref() {
@@ -359,12 +360,13 @@ pub fn draw_controls(app: &App, p: &Painter) {
         let (fx, fy, fw, fh) = fire_button();
         let held = app.touch.fire();
         p.round_rect(fx, fy, fw, fh, 0.5, if held {
-            col(C_RED, 0.42)
+            col(C_RED, 0.45)
         } else {
-            Color::new(0.2, 0.08, 0.1, 0.5)
+            Color::new(0.80, 0.55, 0.48, 0.5)
         });
-        p.round_lines(fx, fy, fw, fh, 0.5, 2.0, if held { col(C_RED, 0.9) } else { col(C_RED, 0.55) });
-        p.text_center(&app.fonts.bold, "FIRE", fx + fw * 0.5, fy + fh * 0.5 - 16.0, 17.0, col(C_TEXT, 0.92));
+        p.round_lines(fx, fy, fw, fh, 0.5, 2.0, if held { col(C_RED, 0.9) } else { col(C_RED, 0.6) });
+        p.text_center(&app.fonts.semi, "开火", fx + fw * 0.5, fy + fh * 0.5 - 18.0, 17.0, col(C_TEXT, 0.95));
+        p.text_center(&app.fonts.mono, "FIRE", fx + fw * 0.5, fy + fh * 0.5 + 4.0, 7.5, col(C_TEXT, 0.75));
     }
     // skill buttons with readiness + cooldown
     if let Some(pid) = app.player {
@@ -376,9 +378,9 @@ pub fn draw_controls(app: &App, p: &Painter) {
             let base = if active {
                 col(C_GREEN, 0.30)
             } else if ready > 0.999 {
-                Color::new(0.14, 0.24, 0.32, 0.55)
+                Color::new(0.55, 0.62, 0.58, 0.72)
             } else {
-                Color::new(0.08, 0.12, 0.16, 0.55)
+                Color::new(0.90, 0.87, 0.80, 0.75)
             };
             p.round_rect(x, y, w, h, 0.4, base);
             p.round_lines(x, y, w, h, 0.4, 1.4, if ready > 0.999 || active {
@@ -399,12 +401,20 @@ pub fn draw_controls(app: &App, p: &Painter) {
         }
         // exit-pilot hint
         p.text_center(
-            &app.fonts.mono,
-            "PILOT MODE · TAP PILOT BUTTON TO RELEASE",
+            &app.fonts.semi,
+            "亲征中 · 再按亲征键可解除",
             ARENA_X + ARENA_W * 0.5,
-            ARENA_Y + 26.0,
-            9.0,
-            Color::new(1.0, 0.95, 0.6, 0.6),
+            ARENA_Y + 24.0,
+            11.0,
+            col(C_RED, 0.8),
+        );
+        p.text_center(
+            &app.fonts.mono,
+            "PILOT MODE · TAP PILOT TO RELEASE",
+            ARENA_X + ARENA_W * 0.5,
+            ARENA_Y + 38.0,
+            7.0,
+            col(C_DIM, 0.75),
         );
     }
 }

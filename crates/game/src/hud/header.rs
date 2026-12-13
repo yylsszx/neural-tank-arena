@@ -1,11 +1,13 @@
-//! Top command bar. The v5 header exposed five actions; everything else
-//! (camera, vision, grid, step, the console) was keyboard-only, which is
-//! why the UI felt like buttons had "gone missing". The v6 cluster shows
-//! nine always-interactive controls with hover glow and delayed tooltips,
-//! each bound to the same action the matching hotkey triggers.
+//! Top command bar 指令横幅 — bilingual classical chrome.
+//!
+//! The v5 header exposed five actions; everything else was keyboard-only.
+//! v6 added the nine-control cluster. v7 keeps the geometry discipline and
+//! re-voices it: 神经演武场 as the lead title, EN as the caption, ink on
+//! paper, 黛青 hover states, bilingual tooltips.
 
 use macroquad::prelude::*;
 
+use crate::i18n as ix;
 use crate::theme::*;
 use crate::App;
 
@@ -45,22 +47,22 @@ pub fn cluster() -> [(u16, Rect); 9] {
     out
 }
 
-/// Tooltip copy for a header control: (title, key hint).
-pub fn tooltip(id: u16) -> Option<(&'static str, &'static str)> {
+/// Tooltip copy for a header control: (CN lead, EN caption, key hint).
+pub fn tooltip(id: u16) -> Option<(&'static str, &'static str, &'static str)> {
     use wid::*;
     Some(match id {
-        DEV => ("CONTROL DECK", "` / TAB"),
-        PILOT => ("PILOT FOCUSED TANK", "P · WASD + MOUSE"),
-        PAUSE => ("PAUSE / RESUME", "SPACE"),
-        STEP => ("FRAME STEP", "."),
-        SPEED => ("SIM SPEED", "F"),
-        CAM => ("CAMERA MODE", "Z"),
-        VISION => ("VISION CONES", "V"),
-        SOUND => ("AUDIO", "M"),
-        RESTART => ("NEW MATCH", "R"),
-        OV_RESUME => ("RESUME", "SPACE"),
-        OV_RESTART => ("NEW MATCH", "R"),
-        OV_DECK => ("CONTROL DECK", "` / TAB"),
+        DEV => (ix::T_DEV.cn, ix::T_DEV.en, "` / TAB"),
+        PILOT => (ix::T_PILOT.cn, ix::T_PILOT.en, "P · WASD + 鼠标"),
+        PAUSE => (ix::T_PAUSE.cn, ix::T_PAUSE.en, "SPACE 空格"),
+        STEP => (ix::T_STEP.cn, ix::T_STEP.en, ". 句点"),
+        SPEED => (ix::T_SPEED.cn, ix::T_SPEED.en, "F"),
+        CAM => (ix::T_CAM.cn, ix::T_CAM.en, "Z"),
+        VISION => (ix::T_VISION.cn, ix::T_VISION.en, "V"),
+        SOUND => (ix::T_SOUND.cn, ix::T_SOUND.en, "M"),
+        RESTART => (ix::T_RESTART.cn, ix::T_RESTART.en, "R"),
+        OV_RESUME => (ix::O_RESUME.cn, ix::O_RESUME.en, "SPACE 空格"),
+        OV_RESTART => (ix::O_RESTART.cn, ix::O_RESTART.en, "R"),
+        OV_DECK => (ix::T_DEV.cn, ix::T_DEV.en, "` / TAB"),
         _ => return None,
     })
 }
@@ -92,58 +94,82 @@ mod tests {
 }
 
 pub fn draw(app: &mut App, p: &Painter) {
-    // header strip
-    p.rect(0.0, 0.0, BASE_W, HEADER_H, col(0x05080F, 0.98));
-    p.rect(0.0, HEADER_H - 1.0, BASE_W, 1.0, col(C_BORDER, 0.9));
-    // logo mark
-    p.rect(36.0, 24.0, 3.0, 48.0, col(C_CYAN, 0.9));
-    p.text(&app.fonts.bold, "NEURAL TANK ARENA", 54.0, 18.0, 38.0, col(C_TEXT, 1.0));
-    p.text(
-        &app.fonts.mono,
-        "AUTONOMOUS ARMORED DIVISION // 8 INDEPENDENT POLICIES",
+    // header strip: paper band with a hairline seam
+    p.rect(0.0, 0.0, BASE_W, HEADER_H, col(C_PANEL, 0.99));
+    p.rect(0.0, HEADER_H - 1.0, BASE_W, 1.0, col(C_BORDER, 1.0));
+
+    // ---- identity block: 朱红 seal mark + bilingual title ----------------
+    p.rect(36.0, 22.0, 6.0, 52.0, col(C_RED, 0.85));
+    p.text(&app.fonts.bold, ix::TITLE.cn, 54.0, 14.0, 36.0, col(C_TEXT, 1.0));
+    p.text(&app.fonts.mono,
+        ix::TITLE.en,
         56.0,
-        64.0,
-        10.0,
-        col(C_DIM, 0.95),
+        58.0,
+        11.0,
+        col(C_DIM, 0.98),
+    );
+    let tw = p.text_w(&app.fonts.mono, ix::TITLE.en, 11.0);
+    p.text(
+        &app.fonts.semi,
+        &format!(" — {}", ix::SUBTITLE.cn),
+        56.0 + tw + 8.0,
+        58.0,
+        11.5,
+        col(C_DIM, 0.98),
     );
 
-    // neural-core heartbeat block
+    // ---- neural-core heartbeat block --------------------------------------
     let core_x = 760.0;
-    p.text(&app.fonts.semi, "NEURAL CORES", core_x, 24.0, 11.0, col(C_DIM, 0.9));
-    p.text(&app.fonts.mono, "8 / 8 ONLINE", core_x, 40.0, 12.5, col(C_GREEN, 0.9));
+    p.text(&app.fonts.semi, &format!("{} ·", ix::CORES.cn), core_x, 22.0, 12.0, col(C_DIM, 0.95));
+    p.text(
+        &app.fonts.mono,
+        ix::CORES_ONLINE.cn,
+        core_x,
+        40.0,
+        13.0,
+        col(C_GREEN, 0.95),
+    );
+    p.text(
+        &app.fonts.mono,
+        ix::CORES_ONLINE.en,
+        core_x + 76.0,
+        41.0,
+        8.5,
+        col(C_DIM, 0.95),
+    );
     for i in 0..8 {
         let v = app.outputs[i].iter().fold(0.0f32, |a, b| a.max(b.abs()));
         let h = 4.0 + v * 18.0;
         let c = tank_color(i);
-        p.rect(core_x + i as f32 * 14.0, 70.0 - h, 8.0, h, Color::new(c.r, c.g, c.b, 0.65));
-        p.rect(core_x + i as f32 * 14.0, 70.0, 8.0, 1.0, Color::new(c.r, c.g, c.b, 0.2));
+        p.rect(core_x + i as f32 * 14.0, 70.0 - h, 8.0, h, Color::new(c.r, c.g, c.b, 0.75));
+        p.rect(core_x + i as f32 * 14.0, 70.0, 8.0, 1.0, Color::new(c.r, c.g, c.b, 0.3));
     }
 
-    // round + clock
+    // ---- round + clock ------------------------------------------------------
     let sx = 1040.0;
     p.text(
         &app.fonts.semi,
-        &format!("ROUND {:02}", app.world.round),
+        &format!("{} {:02} ·", ix::ROUND.cn, app.world.round),
         sx,
         16.0,
-        11.0,
-        col(C_DIM, 0.9),
+        12.0,
+        col(C_DIM, 0.95),
     );
     let state = if app.world.round_over.is_some() {
-        ("SECTOR CLOSED", col(C_ORANGE, 0.95))
+        (ix::SECTOR_CLOSED.cn, col(C_ORANGE, 0.95))
     } else if app.paused {
-        ("PAUSED", col(C_ORANGE, 0.95))
+        (ix::PAUSED.cn, col(C_ORANGE, 0.95))
     } else {
-        ("LIVE", col(C_GREEN, 0.95))
+        (ix::LIVE.cn, col(C_GREEN, 0.95))
     };
     let blink = if (app.clock * 2.0).sin() > -0.3 { 1.0 } else { 0.35 };
     p.circle(
-        sx + 138.0,
+        sx + 150.0,
         21.0,
         3.0,
         Color::new(state.1.r, state.1.g, state.1.b, blink),
     );
-    p.text(&app.fonts.mono, state.0, sx + 146.0, 16.0, 9.0, state.1);
+    p.text(&app.fonts.semi, state.0, sx + 158.0, 15.0, 12.0, state.1);
 
     let t = app.world.round_time.max(0.0);
     let mm = (t as u32) / 60;
@@ -151,23 +177,23 @@ pub fn draw(app: &mut App, p: &Painter) {
     let time_col = if t < 20.0 { col(C_RED, 1.0) } else { col(C_TEXT, 1.0) };
     p.text(&app.fonts.bold, &format!("{:02}:{:02}", mm, ss), sx, 32.0, 34.0, time_col);
     p.text(
-        &app.fonts.mono,
-        &format!("FIRST TO {} KILLS", app.world.target_kills),
+        &app.fonts.semi,
+        &format!("{} {} 胜 ·", ix::FIRST_TO.cn, app.world.target_kills),
         sx,
         72.0,
-        9.5,
-        col(C_DIM, 0.9),
+        11.0,
+        col(C_DIM, 0.98),
     );
     p.text(
         &app.fonts.mono,
-        &format!("SECTOR {:04X}", (app.world.map_seed & 0xFFFF) as u16),
+        &format!("{} {:04X}", ix::SECTOR.cn, (app.world.map_seed & 0xFFFF) as u16),
         sx + 130.0,
         72.0,
         9.5,
-        col(C_DIMMER, 0.9),
+        col(C_DIMMER, 0.98),
     );
 
-    // ---- command cluster -------------------------------------------------
+    // ---- command cluster ----------------------------------------------------
     let cluster = cluster();
     for (id, r) in cluster {
         let active = match id {
@@ -183,10 +209,12 @@ pub fn draw(app: &mut App, p: &Painter) {
         let cy = r.y + r.h * 0.5;
         let c = col(C_TEXT, 0.9);
         match id {
-            wid::DEV => icon_terminal(p, cx, cy, 18.0, col(C_CYAN, if app.dev.open { 0.95 } else { 0.8 })),
+            wid::DEV => icon_terminal(p, cx, cy, 18.0, col(C_CYAN, if app.dev.open { 0.95 } else { 0.85 })),
             wid::PILOT => {
-                let txt = if app.player.is_some() { "RELEASE" } else { "PILOT" };
-                p.text_center(&app.fonts.mono, txt, cx, cy - 7.0, 14.0, if app.player.is_some() { col(C_ORANGE, 0.98) } else { c });
+                let piloting = app.player.is_some();
+                let label = if piloting { &ix::O_RESUME } else { &ix::T_PILOT };
+                p.text_center(&app.fonts.semi, label.cn, cx, cy - 12.0, 14.0, if piloting { col(C_ORANGE, 0.98) } else { c });
+                p.text_center(&app.fonts.mono, if piloting { "RELEASE" } else { "PILOT" }, cx, cy + 5.0, 6.5, col(C_DIM, 0.95));
             }
             wid::PAUSE => {
                 if app.paused {
@@ -197,9 +225,9 @@ pub fn draw(app: &mut App, p: &Painter) {
             }
             wid::STEP => icon_step(p, cx, cy, 18.0, if app.paused { col(C_GREEN, 0.9) } else { c }),
             wid::SPEED => {
-                let txt = format!("{:.2}x", app.speed);
+                let txt = format!("{:.2}×", app.speed);
                 let hot = app.speed > 1.0;
-                p.text_center(&app.fonts.mono, &txt, cx, cy - 7.0, 13.0, if hot { col(C_ORANGE, 0.95) } else { c });
+                p.text_center(&app.fonts.mono, &txt, cx, cy - 8.0, 15.0, if hot { col(C_ORANGE, 0.95) } else { c });
             }
             wid::CAM => {
                 let ccol = match app.camera.mode {

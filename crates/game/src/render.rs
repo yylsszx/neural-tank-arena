@@ -16,6 +16,38 @@ fn hp_color(f: f32) -> Color {
     }
 }
 
+/// Ink-wash battlefield palette (纸质地面 · 墨甲 · 淡彩地形).
+mod ink {
+    use macroquad::prelude::*;
+    /// 宣纸地面 (checker tone).
+    pub const GROUND_A: Color = Color::new(0.925, 0.898, 0.824, 1.0);
+    pub const GROUND_B: Color = Color::new(0.906, 0.875, 0.796, 1.0);
+    /// 墨 (steel walls).
+    pub const STEEL_0: Color = Color::new(0.42, 0.41, 0.38, 1.0);
+    pub const STEEL_1: Color = Color::new(0.55, 0.535, 0.49, 1.0);
+    pub const STEEL_2: Color = Color::new(0.47, 0.46, 0.43, 1.0);
+    pub const STEEL_RIVET: Color = Color::new(0.30, 0.29, 0.27, 0.95);
+    /// 赭砖 (bricks).
+    pub const BRICK_MORTAR: Color = Color::new(0.82, 0.75, 0.65, 1.0);
+    /// 淡青水色 (celadon water).
+    pub const WATER_0: Color = Color::new(0.78, 0.82, 0.80, 1.0);
+    pub const WATER_1: Color = Color::new(0.71, 0.77, 0.76, 1.0);
+    /// 苔色 (muted sage grass).
+    pub const GRASS_0: Color = Color::new(0.79, 0.80, 0.70, 1.0);
+    pub const GRASS_B1: Color = Color::new(0.55, 0.60, 0.44, 1.0);
+    pub const GRASS_B2: Color = Color::new(0.62, 0.66, 0.47, 1.0);
+    /// 灰墨碎石 (rubble).
+    pub const RUBBLE_0: Color = Color::new(0.85, 0.82, 0.76, 1.0);
+    pub const RUBBLE_1: Color = Color::new(0.70, 0.68, 0.63, 1.0);
+    pub const RUBBLE_2: Color = Color::new(0.62, 0.60, 0.55, 1.0);
+    /// Tank hull ink (墨甲): warm charcoal with paper catches.
+    pub const HULL_0: Color = Color::new(0.23, 0.22, 0.20, 1.0);
+    pub const HULL_1: Color = Color::new(0.33, 0.31, 0.28, 1.0);
+    pub const TRACK_0: Color = Color::new(0.16, 0.15, 0.14, 1.0);
+    pub const TRACK_1: Color = Color::new(0.26, 0.25, 0.23, 1.0);
+    pub const TRACK_TREAD: Color = Color::new(0.44, 0.42, 0.39, 0.95);
+}
+
 // ---------------------------------------------------------------------------
 // Terrain cache: the 64x40 battlefield is rendered once into an offscreen
 // 2048x1280 render target and blitted every frame; brick/rubble destruction
@@ -54,7 +86,7 @@ pub fn rebuild_terrain_cache(app: &mut App, _p: &Painter) {
     ));
     cam.render_target = Some(app.terrain.target.clone());
     set_camera(&cam);
-    clear_background(Color::new(0.039, 0.063, 0.106, 1.0));
+    clear_background(Color::new(0.93, 0.905, 0.835, 1.0));
     let arena = &app.world.arena;
     // ground plate pattern (drawn in world-pixel units, 1:1 with the target)
     for ty in 0..tanksim::MAP_H {
@@ -64,13 +96,9 @@ pub fn rebuild_terrain_cache(app: &mut App, _p: &Painter) {
             match arena.tiles[tanksim::Arena::idx(tx, ty)] {
                 Tile::Empty => {
                     if (tx + ty) % 2 == 0 {
-                        draw_rectangle(
-                            x,
-                            y,
-                            TILE,
-                            TILE,
-                            Color::new(0.043, 0.067, 0.114, 1.0),
-                        );
+                        draw_rectangle(x, y, TILE, TILE, ink::GROUND_A);
+                    } else {
+                        draw_rectangle(x, y, TILE, TILE, ink::GROUND_B);
                     }
                 }
                 Tile::Steel => draw_steel_tile(tx, ty),
@@ -91,16 +119,16 @@ pub fn rebuild_terrain_cache(app: &mut App, _p: &Painter) {
     ));
     mini_cam.render_target = Some(mini);
     set_camera(&mini_cam);
-    clear_background(Color::new(0.02, 0.04, 0.07, 1.0));
+    clear_background(Color::new(0.94, 0.915, 0.85, 1.0));
     for ty in 0..tanksim::MAP_H {
         for tx in 0..tanksim::MAP_W {
             let c = match app.world.arena.tiles[tanksim::Arena::idx(tx, ty)] {
                 Tile::Empty => continue,
-                Tile::Steel => Color::new(0.16, 0.22, 0.31, 0.95),
-                Tile::Brick(_) => Color::new(0.35, 0.19, 0.13, 0.9),
-                Tile::Water => Color::new(0.07, 0.18, 0.33, 0.95),
-                Tile::Grass => Color::new(0.07, 0.24, 0.10, 0.9),
-                Tile::Rubble(_) => Color::new(0.16, 0.165, 0.18, 0.85),
+                Tile::Steel => Color::new(0.42, 0.41, 0.38, 0.95),
+                Tile::Brick(_) => Color::new(0.66, 0.45, 0.31, 0.9),
+                Tile::Water => Color::new(0.62, 0.71, 0.70, 0.95),
+                Tile::Grass => Color::new(0.57, 0.62, 0.45, 0.9),
+                Tile::Rubble(_) => Color::new(0.72, 0.70, 0.65, 0.85),
             };
             draw_rectangle(
                 tx as f32 * TILE,
@@ -119,31 +147,20 @@ pub fn rebuild_terrain_cache(app: &mut App, _p: &Painter) {
 fn draw_steel_tile(tx: usize, ty: usize) {
     let x = tx as f32 * TILE;
     let y = ty as f32 * TILE;
-    draw_rectangle(x, y, TILE, TILE, Color::new(0.067, 0.11, 0.165, 1.0));
-    draw_rectangle(
-        x + 2.0,
-        y + 2.0,
-        TILE - 4.0,
-        TILE - 4.0,
-        Color::new(0.14, 0.20, 0.29, 1.0),
-    );
-    draw_rectangle(
-        x + 3.0,
-        y + 3.0,
-        TILE - 6.0,
-        TILE - 6.0,
-        Color::new(0.11, 0.165, 0.235, 1.0),
-    );
+    draw_rectangle(x, y, TILE, TILE, ink::STEEL_0);
+    draw_rectangle(x + 2.0, y + 2.0, TILE - 4.0, TILE - 4.0, ink::STEEL_1);
+    draw_rectangle(x + 3.0, y + 3.0, TILE - 6.0, TILE - 6.0, ink::STEEL_2);
     for (rx, ry) in [(6.0, 6.0), (TILE - 7.0, 6.0), (6.0, TILE - 7.0), (TILE - 7.0, TILE - 7.0)] {
-        draw_rectangle(x + rx, y + ry, 2.0, 2.0, Color::new(0.30, 0.40, 0.52, 0.9));
+        draw_rectangle(x + rx, y + ry, 2.0, 2.0, ink::STEEL_RIVET);
     }
     if (tx * 7 + ty * 13) % 19 == 0 {
+        // 赭石 hazard stroke on a few plates
         draw_rectangle(
             x + 6.0,
             y + TILE - 8.0,
             TILE - 14.0,
             2.0,
-            Color::new(1.0, 0.70, 0.28, 0.20),
+            Color::new(0.63, 0.41, 0.23, 0.35),
         );
     }
 }
@@ -152,12 +169,13 @@ fn draw_brick_tile(tx: usize, ty: usize, hp: f32) {
     let x = tx as f32 * TILE;
     let y = ty as f32 * TILE;
     let hue = ((tx * 73 + ty * 151) % 3) as usize;
+    // muted 赭 tones — brick as fired clay on paper
     let base = [
-        Color::new(0.54, 0.29, 0.19, 1.0),
-        Color::new(0.61, 0.325, 0.22, 1.0),
-        Color::new(0.46, 0.25, 0.17, 1.0),
+        Color::new(0.664, 0.423, 0.294, 1.0),
+        Color::new(0.705, 0.463, 0.314, 1.0),
+        Color::new(0.585, 0.367, 0.252, 1.0),
     ][hue];
-    draw_rectangle(x, y, TILE, TILE, Color::new(0.14, 0.08, 0.06, 1.0));
+    draw_rectangle(x, y, TILE, TILE, ink::BRICK_MORTAR);
     let dmg = (1.0 - hp / 52.0).clamp(0.0, 1.0);
     let inset = 1.8;
     let gap = 1.4;
@@ -187,7 +205,7 @@ fn draw_brick_tile(tx: usize, ty: usize, hp: f32) {
                 y + TILE * (0.2 + oy * 0.5),
                 TILE * 0.14,
                 TILE * 0.1,
-                Color::new(0.03, 0.02, 0.02, 0.85),
+                Color::new(0.45, 0.42, 0.38, 0.55),
             );
         }
     }
@@ -196,26 +214,21 @@ fn draw_brick_tile(tx: usize, ty: usize, hp: f32) {
 fn draw_water_tile(tx: usize, ty: usize) {
     let x = tx as f32 * TILE;
     let y = ty as f32 * TILE;
-    draw_rectangle(x, y, TILE, TILE, Color::new(0.043, 0.11, 0.216, 1.0));
-    draw_rectangle(
-        x + 2.0,
-        y + 2.0,
-        TILE - 4.0,
-        TILE - 4.0,
-        Color::new(0.055, 0.145, 0.27, 1.0),
-    );
+    draw_rectangle(x, y, TILE, TILE, ink::WATER_0);
+    draw_rectangle(x + 2.0, y + 2.0, TILE - 4.0, TILE - 4.0, ink::WATER_1);
     // bank shading on tiles adjacent to land
     for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
         let _ = (dx, dy);
     }
     let hash = (tx * 29 + ty * 61) % 97;
     if hash % 7 == 0 {
+        // 淡青 glints — celadon ripples
         draw_rectangle(
             x + 6.0 + (hash % 12) as f32,
             y + 8.0 + (hash % 9) as f32,
             7.0,
             1.5,
-            Color::new(0.24, 0.50, 0.75, 0.35),
+            Color::new(0.55, 0.66, 0.64, 0.5),
         );
     }
 }
@@ -223,11 +236,11 @@ fn draw_water_tile(tx: usize, ty: usize) {
 fn draw_grass_tile(tx: usize, ty: usize) {
     let x = tx as f32 * TILE;
     let y = ty as f32 * TILE;
-    draw_rectangle(x, y, TILE, TILE, Color::new(0.055, 0.15, 0.075, 1.0));
-    // blade pattern, two green tones by hash
+    draw_rectangle(x, y, TILE, TILE, ink::GRASS_0);
+    // blade pattern, two sage tones by hash
     let hash = (tx * 53 + ty * 97) % 255;
-    let g1 = Color::new(0.10, 0.33, 0.13, 1.0);
-    let g2 = Color::new(0.13, 0.42, 0.16, 1.0);
+    let g1 = ink::GRASS_B1;
+    let g2 = ink::GRASS_B2;
     for k in 0..7 {
         let px = x + 3.0 + ((hash * (k + 3) * 11) % 26) as f32;
         let py = y + 4.0 + ((hash * (k + 5) * 7) % 24) as f32;
@@ -240,7 +253,7 @@ fn draw_rubble_tile(tx: usize, ty: usize, hp: f32) {
     let x = tx as f32 * TILE;
     let y = ty as f32 * TILE;
     let wear = (1.0 - hp / tanksim::RUBBLE_HP).clamp(0.0, 1.0);
-    draw_rectangle(x, y, TILE, TILE, Color::new(0.10, 0.105, 0.115, 1.0));
+    draw_rectangle(x, y, TILE, TILE, ink::RUBBLE_0);
     let hash = (tx * 41 + ty * 89) % 251;
     for k in 0..5 {
         let px = x + 3.0 + ((hash * (k + 7) * 13) % 24) as f32;
@@ -252,9 +265,9 @@ fn draw_rubble_tile(tx: usize, ty: usize, hp: f32) {
             s,
             s * 0.8,
             if k % 2 == 0 {
-                Color::new(0.26, 0.27, 0.30, 1.0)
+                ink::RUBBLE_1
             } else {
-                Color::new(0.19, 0.20, 0.235, 1.0)
+                ink::RUBBLE_2
             },
         );
     }
@@ -264,7 +277,7 @@ fn draw_rubble_tile(tx: usize, ty: usize, hp: f32) {
             y + TILE * 0.4,
             TILE * 0.4,
             1.2,
-            Color::new(0.05, 0.05, 0.06, 0.8),
+            Color::new(0.48, 0.46, 0.42, 0.5),
         );
     }
 }
@@ -278,8 +291,8 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
     let aw = WORLD_W * v.scale;
     let ah = WORLD_H * v.scale;
 
-    // letterbox / backing plate
-    p.rect(ARENA_X, ARENA_Y, ARENA_W, ARENA_H, col(0x03060B, 1.0));
+    // letterbox / backing plate — a framed scroll of paper
+    p.rect(ARENA_X, ARENA_Y, ARENA_W, ARENA_H, col(0xEDE7DA, 1.0));
 
     // Blit the cached terrain (already covers the whole world 1:1).
     {
@@ -300,16 +313,16 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
         );
     }
 
-    // Faint battle grid overlay (subtle, on top of terrain).
+    // Faint battle grid overlay (subtle ink ruling, on top of terrain).
     if app.dev.show_grid {
         let ts = TILE * v.scale;
         for x in 0..=tanksim::MAP_W {
             let sx = ax + x as f32 * ts;
-            p.line(sx, ay, sx, ay + ah, 1.0, Color::new(0.18, 0.35, 0.5, 0.05));
+            p.line(sx, ay, sx, ay + ah, 1.0, Color::new(0.35, 0.31, 0.25, 0.10));
         }
         for y in 0..=tanksim::MAP_H {
             let sy = ay + y as f32 * ts;
-            p.line(ax, sy, ax + aw, sy, 1.0, Color::new(0.18, 0.35, 0.5, 0.05));
+            p.line(ax, sy, ax + aw, sy, 1.0, Color::new(0.35, 0.31, 0.25, 0.10));
         }
     }
 
@@ -347,7 +360,7 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
                         x + (hash % 9) as f32 * v.scale - 4.0 * v.scale,
                         y + ((hash * 7) % 10) as f32 * v.scale - 4.0 * v.scale,
                         1.6 * v.scale,
-                        Color::new(0.35, 0.7, 1.0, a),
+                        Color::new(0.45, 0.58, 0.55, a),
                     );
                 } else if v.zoomed {
                     // grass sway (only worth it when zoomed in)
@@ -360,7 +373,7 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
                             x + ox + sway * (0.5 + k as f32 * 0.25),
                             y - (9.0 + k as f32 * 2.0) * v.scale,
                             0.9 * v.scale.max(0.5),
-                            Color::new(0.16, 0.5, 0.2, 0.5),
+                            Color::new(0.35, 0.40, 0.29, 0.55),
                         );
                     }
                 }
@@ -384,7 +397,7 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
     // tread marks
     app.fx.draw_tracks(p, v);
 
-    // smoke screens (block line of sight both ways)
+    // smoke screens (block line of sight both ways) — ink-wash plumes
     for s in app.world.smokes.iter() {
         let f = (s.t / app.world.tuning.smoke_life).clamp(0.0, 1.0);
         let (x, y) = v.pt(s.pos);
@@ -399,10 +412,10 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
                 x + ox,
                 y + oy,
                 rr,
-                Color::new(0.58, 0.63, 0.70, 0.16 * f + 0.05),
+                Color::new(0.52, 0.49, 0.44, 0.16 * f + 0.05),
             );
         }
-        p.circle_lines(x, y, r, 1.0, Color::new(0.7, 0.75, 0.85, 0.1 * f + 0.05));
+        p.circle_lines(x, y, r, 1.0, Color::new(0.42, 0.40, 0.36, 0.1 * f + 0.06));
     }
 
     // bullets
@@ -419,7 +432,7 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
         let tail_scale = if owner_warden { 2.4 } else { 1.0 };
         let tail = b.pos - b.vel * 0.026 * tail_scale;
         let (tx, ty) = v.pt(tail);
-        p.line(tx, ty, x, y, 3.2 * v.scale, Color::new(c.r, c.g, c.b, 0.18));
+        p.line(tx, ty, x, y, 3.2 * v.scale, Color::new(c.r, c.g, c.b, 0.22));
         p.line(
             tx,
             ty,
@@ -427,16 +440,16 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
             y,
             if owner_warden { 1.8 } else { 1.25 } * v.scale,
             if owner_warden {
-                Color::new(0.75, 0.9, 1.0, 0.95)
+                Color::new(0.55, 0.66, 0.72, 0.95)
             } else {
-                Color::new(1.0, 0.93, 0.7, 0.95)
+                Color::new(0.85, 0.70, 0.45, 0.95)
             },
         );
         p.circle(
             x,
             y,
             if owner_warden { 2.6 } else { 2.1 } * v.scale,
-            Color::new(1.0, 1.0, 0.9, 0.95),
+            Color::new(0.98, 0.95, 0.86, 0.95),
         );
     }
 
@@ -460,7 +473,7 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
         );
     }
 
-    // muzzles above everything
+    // muzzles above everything — amber 迸火
     for t in app.world.tanks.iter() {
         if t.fire_anim > 0.0 && t.alive {
             let dir = Vec2::from_angle(t.turret_ang);
@@ -477,63 +490,46 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
                     ex,
                     ey,
                     1.6 * v.scale,
-                    Color::new(1.0, 0.85, 0.45, a * 0.75),
+                    Color::new(0.87, 0.66, 0.28, a * 0.7),
                 );
             }
-            p.circle(mx, my, 5.5 * v.scale, Color::new(1.0, 0.92, 0.6, a * 0.85));
-            p.circle(mx, my, 2.4 * v.scale, Color::new(1.0, 1.0, 1.0, a));
+            p.circle(mx, my, 5.5 * v.scale, Color::new(0.95, 0.86, 0.55, a * 0.8));
+            p.circle(mx, my, 2.4 * v.scale, Color::new(1.0, 0.99, 0.92, a));
         }
     }
 
-    // scanlines + vignette + frame
-    for y in (0..ARENA_H as i32).step_by(6) {
-        p.rect(
-            ARENA_X,
-            ARENA_Y + y as f32,
-            ARENA_W,
-            1.0,
-            Color::new(0.5, 0.8, 1.0, 0.012),
-        );
-    }
-    let scan = (app.clock * 55.0) % ARENA_H;
-    p.rect(
-        ARENA_X,
-        ARENA_Y + scan,
-        ARENA_W,
-        36.0,
-        Color::new(0.35, 0.9, 1.0, 0.012),
-    );
-
+    // paper vignette + frame — no neon scanlines in the classical world;
+    // instead a soft ink edge like a mounted scroll
     for i in 0..8 {
         let f = i as f32 / 8.0;
-        let alpha = 0.055 * (1.0 - f);
+        let alpha = 0.045 * (1.0 - f);
         p.rect(
             ARENA_X,
             ARENA_Y + i as f32 * 7.0,
             ARENA_W,
             7.0,
-            Color::new(0.0, 0.0, 0.0, alpha),
+            Color::new(0.50, 0.46, 0.38, alpha),
         );
         p.rect(
             ARENA_X,
             ARENA_Y + ARENA_H - (i as f32 + 1.0) * 7.0,
             ARENA_W,
             7.0,
-            Color::new(0.0, 0.0, 0.0, alpha),
+            Color::new(0.50, 0.46, 0.38, alpha),
         );
         p.rect(
             ARENA_X + i as f32 * 7.0,
             ARENA_Y,
             7.0,
             ARENA_H,
-            Color::new(0.0, 0.0, 0.0, alpha),
+            Color::new(0.50, 0.46, 0.38, alpha),
         );
         p.rect(
             ARENA_X + ARENA_W - (i as f32 + 1.0) * 7.0,
             ARENA_Y,
             7.0,
             ARENA_H,
-            Color::new(0.0, 0.0, 0.0, alpha),
+            Color::new(0.50, 0.46, 0.38, alpha),
         );
     }
 
@@ -543,7 +539,7 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
             ARENA_Y,
             ARENA_W,
             ARENA_H,
-            Color::new(1.0, 0.25, 0.2, app.fx.flash * 0.05),
+            Color::new(0.80, 0.42, 0.30, app.fx.flash * 0.07),
         );
     }
 
@@ -552,11 +548,11 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
         ARENA_Y - 2.0,
         ARENA_W + 4.0,
         ARENA_H + 4.0,
-        1.2,
-        col(C_CYAN, 0.22),
+        1.4,
+        col(C_BORDER, 1.0),
     );
     let corner = 26.0;
-    let ccol = col(C_CYAN, 0.75);
+    let ccol = col(C_CYAN, 0.9);
     for (cx, cy, sx, sy) in [
         (ARENA_X, ARENA_Y, 1.0, 1.0),
         (ARENA_X + ARENA_W, ARENA_Y, -1.0, 1.0),
@@ -584,16 +580,20 @@ pub fn draw_arena(app: &App, p: &Painter, v: &View) {
 }
 
 fn draw_camera_chip(app: &App, p: &Painter) {
+    use crate::i18n as ix;
     let (label, tip) = match app.camera.mode {
-        CamMode::Overview => ("CAM OVERVIEW", "[Z] zoom to unit"),
-        CamMode::Focus => ("CAM FOLLOW", "[Z] free roam  ·  wheel zoom"),
-        CamMode::Free => ("CAM FREE", "[Z] overview  ·  right-drag pan"),
+        CamMode::Overview => (ix::CAM_OVERVIEW, ix::CAM_TIP1),
+        CamMode::Focus => (ix::CAM_FOLLOW, ix::CAM_TIP2),
+        CamMode::Free => (ix::CAM_FREE, ix::CAM_TIP3),
     };
     let x = ARENA_X + 14.0;
-    let y = ARENA_Y + ARENA_H - 30.0;
-    p.round_rect(x, y, 186.0, 18.0, 0.3, Color::new(0.02, 0.04, 0.07, 0.7));
-    p.text(&app.fonts.mono, label, x + 8.0, y + 4.0, 9.0, col(C_CYAN, 0.9));
-    p.text(&app.fonts.mono, tip, x + 96.0, y + 4.0, 7.5, col(C_DIM, 0.8));
+    let y = ARENA_Y + ARENA_H - 40.0;
+    p.round_rect(x, y, 240.0, 30.0, 0.3, col(0xF8F5EC, 0.92));
+    p.round_lines(x, y, 240.0, 30.0, 0.3, 1.0, col(C_BORDER, 1.0));
+    p.text(&app.fonts.semi, label.cn, x + 10.0, y + 3.0, 12.0, col(C_CYAN, 0.95));
+    p.text(&app.fonts.mono, label.en, x + 10.0, y + 18.0, 7.0, col(C_DIM, 0.9));
+    p.text(&app.fonts.semi, tip.cn, x + 96.0, y + 3.0, 9.5, col(C_DIM, 0.95));
+    p.text(&app.fonts.mono, tip.en, x + 96.0, y + 18.0, 6.0, col(C_DIMMER, 0.9));
 }
 
 fn draw_minimap(app: &App, p: &Painter, v: &View) {
@@ -601,19 +601,19 @@ fn draw_minimap(app: &App, p: &Painter, v: &View) {
     let h = w * (WORLD_H / WORLD_W);
     let x = ARENA_X + ARENA_W - w - 16.0;
     let y = ARENA_Y + ARENA_H - h - 30.0;
-    p.round_rect(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 0.3, Color::new(0.02, 0.04, 0.07, 0.85));
-    p.round_lines(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 0.3, 1.0, col(C_CYAN, 0.3));
+    p.round_rect(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 0.3, col(0xF8F5EC, 0.94));
+    p.round_lines(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 0.3, 1.0, col(C_BORDER, 1.0));
     let s = w / WORLD_W;
-    // terrain silhouette
+    // terrain silhouette (paper tones)
     for ty in 0..tanksim::MAP_H {
         for tx in 0..tanksim::MAP_W {
             let c = match app.world.arena.tiles[tanksim::Arena::idx(tx, ty)] {
                 Tile::Empty => None,
-                Tile::Steel => Some(Color::new(0.16, 0.22, 0.31, 0.9)),
-                Tile::Brick(_) => Some(Color::new(0.35, 0.19, 0.13, 0.8)),
-                Tile::Water => Some(Color::new(0.07, 0.18, 0.33, 0.9)),
-                Tile::Grass => Some(Color::new(0.07, 0.24, 0.10, 0.8)),
-                Tile::Rubble(_) => Some(Color::new(0.16, 0.165, 0.18, 0.8)),
+                Tile::Steel => Some(Color::new(0.42, 0.41, 0.38, 0.9)),
+                Tile::Brick(_) => Some(Color::new(0.66, 0.45, 0.31, 0.8)),
+                Tile::Water => Some(Color::new(0.62, 0.71, 0.70, 0.9)),
+                Tile::Grass => Some(Color::new(0.57, 0.62, 0.45, 0.8)),
+                Tile::Rubble(_) => Some(Color::new(0.72, 0.70, 0.65, 0.8)),
             };
             if let Some(c) = c {
                 p.rect(
@@ -684,13 +684,14 @@ fn draw_observation_heatmap(app: &App, p: &Painter, id: usize) {
         let v = app.last_obs[i].clamp(-1.0, 1.0);
         let cx = x + i as f32 * (colw + 1.0);
         let h = v.abs() * 14.0;
+        // positive 黛青 / negative 朱砂
         let c = if v >= 0.0 {
-            Color::new(0.23, 0.91, 1.0, 0.85)
+            Color::new(0.29, 0.44, 0.53, 0.9)
         } else {
-            Color::new(1.0, 0.36, 0.62, 0.85)
+            Color::new(0.64, 0.23, 0.20, 0.9)
         };
         p.rect(cx, y + 14.0 - h, colw, h, c);
-        p.rect(cx, y + 14.0, colw, 1.0, Color::new(0.2, 0.3, 0.4, 0.5));
+        p.rect(cx, y + 14.0, colw, 1.0, Color::new(0.70, 0.66, 0.58, 0.6));
     }
     // group labels underneath
     let mut gx = x;
@@ -883,7 +884,7 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         21.0 * sc * s,
         15.0 * sc * s,
         t.body_ang,
-        Color::new(0.0, 0.0, 0.0, 0.38),
+        Color::new(0.40, 0.37, 0.31, 0.30),
     );
 
     // grass concealment tint: hull sitting in tall grass
@@ -893,7 +894,7 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
             .get((t.pos.x / TILE) as i32, (t.pos.y / TILE) as i32),
         Tile::Grass
     ) {
-        p.circle(cx, cy, 20.0 * s, Color::new(0.10, 0.30, 0.13, 0.42));
+        p.circle(cx, cy, 20.0 * s, Color::new(0.57, 0.62, 0.45, 0.35));
     }
 
     if app.focus == Some(id) {
@@ -905,8 +906,8 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
     for side in [-1.0f32, 1.0] {
         let tp = t.pos + perp * (side * 10.5 * sc);
         let (tx, ty) = v.pt(tp);
-        p.quad(tx, ty, 34.0 * sc * s, 8.0 * sc * s, t.body_ang, col(0x080C12, 1.0));
-        p.quad(tx, ty, 30.0 * sc * s, 5.0 * sc * s, t.body_ang, col(0x121B27, 1.0));
+        p.quad(tx, ty, 34.0 * sc * s, 8.0 * sc * s, t.body_ang, ink::TRACK_0);
+        p.quad(tx, ty, 30.0 * sc * s, 5.0 * sc * s, t.body_ang, ink::TRACK_1);
         for k in 0..4 {
             let off = ((k as f32 * 9.0 + t.track_phase * 1.6) % (34.0 * sc)) - 17.0 * sc;
             let q = tp + Vec2::from_angle(t.body_ang) * off;
@@ -914,13 +915,13 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
             let b = q - perp * 3.4;
             let (axq, ayq) = v.pt(a);
             let (bxq, byq) = v.pt(b);
-            p.line(axq, ayq, bxq, byq, 1.1 * s, col(0x2A3949, 0.9));
+            p.line(axq, ayq, bxq, byq, 1.1 * s, ink::TRACK_TREAD);
         }
     }
 
-    // hull
-    p.quad(cx, cy, 29.0 * sc * s, 20.0 * sc * s, t.body_ang, col(0x151F2D, 1.0));
-    p.quad(cx, cy, 24.0 * sc * s, 15.0 * sc * s, t.body_ang, col(0x202E40, 1.0));
+    // hull — 墨甲 (ink armour)
+    p.quad(cx, cy, 29.0 * sc * s, 20.0 * sc * s, t.body_ang, ink::HULL_0);
+    p.quad(cx, cy, 24.0 * sc * s, 15.0 * sc * s, t.body_ang, ink::HULL_1);
     // accent nose
     let dir = Vec2::from_angle(t.body_ang);
     let (nx, ny) = v.pt(t.pos + dir * 10.0 * sc);
@@ -952,7 +953,7 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
     let recoil = (t.fire_anim / 0.14).clamp(0.0, 1.0) * 5.0;
     let base = t.pos + tdir * (8.0 * sc - recoil);
     let (bx, by) = v.pt(base + tdir * 10.0 * sc);
-    p.quad(bx, by, 21.0 * sc * s, 5.2 * sc * s, t.turret_ang, col(0x0B121B, 1.0));
+    p.quad(bx, by, 21.0 * sc * s, 5.2 * sc * s, t.turret_ang, ink::HULL_0);
     let (b2x, b2y) = v.pt(base + tdir * 10.0 * sc - Vec2::new(0.0, 1.6) * s);
     p.quad(
         b2x,
@@ -960,10 +961,10 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         20.0 * sc * s,
         1.2 * sc * s,
         t.turret_ang,
-        Color::new(c.r, c.g, c.b, 0.5),
+        Color::new(c.r, c.g, c.b, 0.55),
     );
     let (mx, my) = v.pt(base + tdir * 21.0 * sc);
-    p.quad(mx, my, 5.0 * sc * s, 8.0 * sc * s, t.turret_ang, col(0x1A2737, 1.0));
+    p.quad(mx, my, 5.0 * sc * s, 8.0 * sc * s, t.turret_ang, ink::HULL_1);
     if warden {
         // twin barrels: two thin tubes either side of the mantlet
         for side in [-2.8f32, 2.8] {
@@ -975,12 +976,12 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
                 19.0 * sc * s,
                 2.0 * s,
                 t.turret_ang,
-                col(0x2C3E52, 1.0),
+                ink::TRACK_1,
             );
         }
     }
 
-    p.circle(cx, cy, 10.0 * sc * s, col(0x0C131D, 1.0));
+    p.circle(cx, cy, 10.0 * sc * s, ink::HULL_0);
     p.circle(
         cx,
         cy,
@@ -993,9 +994,9 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         4.5 * sc * s,
         Color::new(c.r * 0.8, c.g * 0.8, c.b * 0.8, 1.0),
     );
-    p.circle(cx, cy, 1.8 * sc * s, col(0x0B1119, 1.0));
+    p.circle(cx, cy, 1.8 * sc * s, ink::HULL_0);
 
-    // Warden roof strobes + command ring.
+    // Warden roof strobes + command ring (朱/月白 blink).
     if warden {
         let blink = (app.clock * 3.2).sin();
         for side in [-1.0f32, 1.0] {
@@ -1007,13 +1008,13 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
                 py,
                 2.3 * s,
                 if hot {
-                    Color::new(0.35, 0.8, 1.0, 0.95)
+                    col(C_RED, 0.9)
                 } else {
-                    Color::new(1.0, 1.0, 1.0, 0.5)
+                    Color::new(0.95, 0.94, 0.88, 0.7)
                 },
             );
         }
-        p.circle_lines(cx, cy, 14.5 * sc * s, 1.1, col(C_CYAN, 0.4));
+        p.circle_lines(cx, cy, 14.5 * sc * s, 1.1, col(C_CYAN, 0.5));
     }
 
     if t.shield > 0.0 {
@@ -1030,7 +1031,7 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
 
     // active neural skills
     if t.skill_t[1] > 0.0 {
-        // energy shield bubble
+        // energy shield bubble — 竹青 ring
         let f = (t.skill_t[1] / tanksim::SHIELD_TIME).clamp(0.0, 1.0);
         let pulse = 0.4 + 0.2 * (app.clock * 11.0).sin();
         p.circle_lines(
@@ -1038,9 +1039,9 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
             cy,
             21.0 * s,
             1.6,
-            Color::new(0.42, 1.0, 0.66, pulse * (0.4 + 0.6 * f)),
+            Color::new(0.34, 0.45, 0.29, pulse * (0.4 + 0.6 * f)),
         );
-        p.circle_lines(cx, cy, 26.0 * s, 0.9, Color::new(0.42, 1.0, 0.66, 0.22 * f));
+        p.circle_lines(cx, cy, 26.0 * s, 0.9, Color::new(0.34, 0.45, 0.29, 0.22 * f));
     }
     if t.skill_t[0] > 0.0 {
         // dash: motion streak lines behind the hull
@@ -1059,12 +1060,12 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         // field repair: green wrench cross above the hull
         let f = (t.skill_t[2] / tanksim::REPAIR_TIME).clamp(0.0, 1.0);
         let (rx, ry) = v.pt(t.pos + Vec2::new(0.0, -34.0));
-        p.line(rx - 6.0 * s, ry, rx + 6.0 * s, ry, 2.0, Color::new(0.42, 1.0, 0.66, 0.85));
-        p.line(rx, ry - 6.0 * s, rx, ry + 6.0 * s, 2.0, Color::new(0.42, 1.0, 0.66, 0.85));
-        p.circle_lines(rx, ry, 10.0 * s, 0.9, Color::new(0.42, 1.0, 0.66, 0.4 * f + 0.3));
+        p.line(rx - 6.0 * s, ry, rx + 6.0 * s, ry, 2.0, col(C_GREEN, 0.9));
+        p.line(rx, ry - 6.0 * s, rx, ry + 6.0 * s, 2.0, col(C_GREEN, 0.9));
+        p.circle_lines(rx, ry, 10.0 * s, 0.9, col(C_GREEN, 0.4 * f + 0.3));
     }
     if t.emp_t > 0.0 {
-        // EMP-stunned: electric jitter around the turret ring
+        // EMP-stunned: electric jitter around the turret ring — 黛青 sparks
         let f = (t.emp_t / tanksim::EMP_TIME).clamp(0.0, 1.0);
         let (tx, ty) = v.pt(t.pos);
         for k in 0..5 {
@@ -1074,9 +1075,9 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
             let seg2 = Vec2::from_angle(a + 0.5) * (r0 + 4.0) * s;
             let (x0, y0) = (tx + seg.x, ty + seg.y);
             let (x1, y1) = (tx + seg2.x, ty + seg2.y);
-            p.line(x0, y0, x1, y1, 1.3, Color::new(0.62, 0.75, 1.0, 0.5 * f + 0.3));
+            p.line(x0, y0, x1, y1, 1.3, Color::new(0.45, 0.52, 0.62, 0.5 * f + 0.3));
         }
-        p.circle_lines(tx, ty, 13.0 * s, 1.0, Color::new(0.62, 0.75, 1.0, 0.35));
+        p.circle_lines(tx, ty, 13.0 * s, 1.0, Color::new(0.45, 0.52, 0.62, 0.35));
     }
 
     if id < app.hit_flash.len() && app.hit_flash[id] > 0.01 {
@@ -1090,24 +1091,24 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         );
     }
 
-    // player-pilot marker
+    // player-pilot marker — 朱砂 ring + 此车属君
     if app.player == Some(id) {
         let pulse = 0.55 + 0.2 * (app.clock * 5.0).sin();
-        p.circle_lines(cx, cy, 27.0 * s, 1.6, Color::new(1.0, 0.95, 0.6, pulse));
+        p.circle_lines(cx, cy, 27.0 * s, 1.6, col(C_RED, pulse));
         p.text_center(
-            &app.fonts.bold,
-            "YOU",
+            &app.fonts.semi,
+            "此车属君",
             cx,
             cy - 44.0 * s,
-            11.0,
-            Color::new(1.0, 0.95, 0.6, 0.95),
+            10.0,
+            col(C_RED, 0.95),
         );
         // aim reticle at the cursor-driven turret heading
         let aim = t.pos + Vec2::from_angle(t.turret_ang) * 260.0;
         let (ax, ay) = v.pt(aim);
-        p.circle_lines(ax, ay, 7.0 * s, 1.0, Color::new(1.0, 0.95, 0.6, 0.4));
-        p.line(ax - 11.0 * s, ay, ax - 4.0 * s, ay, 1.0, Color::new(1.0, 0.95, 0.6, 0.4));
-        p.line(ax + 4.0 * s, ay, ax + 11.0 * s, ay, 1.0, Color::new(1.0, 0.95, 0.6, 0.4));
+        p.circle_lines(ax, ay, 7.0 * s, 1.0, col(C_RED, 0.5));
+        p.line(ax - 11.0 * s, ay, ax - 4.0 * s, ay, 1.0, col(C_RED, 0.5));
+        p.line(ax + 4.0 * s, ay, ax + 11.0 * s, ay, 1.0, col(C_RED, 0.5));
     }
 
     // health + reload + skill readiness
@@ -1120,7 +1121,7 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         hy - 1.0,
         w + 2.0,
         4.6 * s,
-        Color::new(0.0, 0.0, 0.0, 0.75),
+        col(0xE2DAC8, 0.95),
     );
     p.rect(cx - w * 0.5, hy, w * frac, 2.8 * s, hp_color(frac));
     p.rect(
@@ -1136,14 +1137,14 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         let px0 = cx - w * 0.5 + k as f32 * (pip_w + 1.5);
         let ready = t.skill_ready(k);
         let pc = [
-            Color::new(1.0, 0.92, 0.5, 1.0),
-            Color::new(0.42, 1.0, 0.66, 1.0),
-            Color::new(0.42, 1.0, 0.66, 1.0),
-            Color::new(0.75, 0.8, 0.9, 1.0),
-            Color::new(1.0, 0.68, 0.3, 1.0),
+            Color::new(0.60, 0.47, 0.24, 1.0), // dash 缃黄
+            Color::new(0.34, 0.45, 0.29, 1.0), // shield 竹青
+            Color::new(0.34, 0.45, 0.29, 1.0), // repair 竹青
+            Color::new(0.55, 0.52, 0.45, 1.0), // smoke 素灰
+            Color::new(0.63, 0.41, 0.23, 1.0), // emp 赭
         ][k];
         let (pr, pg, pb, pa) = (pc.r, pc.g, pc.b, pc.a);
-        p.rect(px0, hy + 5.6 * s, pip_w, 1.6 * s, Color::new(0.0, 0.0, 0.0, 0.55));
+        p.rect(px0, hy + 5.6 * s, pip_w, 1.6 * s, col(0xE2DAC8, 0.9));
         p.rect(
             px0,
             hy + 5.6 * s,
@@ -1158,15 +1159,19 @@ fn draw_tank(app: &App, p: &Painter, v: &View, id: usize) {
         );
     }
     p.text_center(
-        &app.fonts.mono,
-        if warden { "WARDEN" } else { CALLSIGNS[id % CALLSIGNS.len()] },
-        cx,
-        hy - 12.0 * s,
-        if warden { 8.0 } else { 9.0 },
+        &app.fonts.semi,
         if warden {
-            warden_col(0.85)
+            "守卫 WARDEN"
         } else {
-            Color::new(1.0, 1.0, 1.0, 0.55)
+            CALLSIGNS[id % CALLSIGNS.len()]
+        },
+        cx,
+        hy - 13.0 * s,
+        if warden { 9.0 } else { 10.0 },
+        if warden {
+            warden_col(0.9)
+        } else {
+            Color::new(0.25, 0.24, 0.21, 0.75)
         },
     );
 
@@ -1207,12 +1212,16 @@ fn draw_focus_chip(app: &App, p: &Painter) {
     };
     let x = ARENA_X + 16.0;
     let y = ARENA_Y + 16.0;
-    let w = 262.0;
-    p.round_rect(x, y, w, 28.0, 0.25, Color::new(0.03, 0.06, 0.1, 0.85));
-    p.round_lines(x, y, w, 28.0, 0.25, 1.0, Color::new(c.r, c.g, c.b, 0.35));
-    p.circle(x + 16.0, y + 14.0, 4.0, c);
-    let piloted = if app.player == Some(id) { " // PILOTED" } else { "" };
-    let name = if t.is_warden() { "WARDEN" } else { CALLSIGNS[id % CALLSIGNS.len()] };
+    let w = 274.0;
+    p.round_rect(x, y, w, 32.0, 0.25, col(0xF8F5EC, 0.92));
+    p.round_lines(x, y, w, 32.0, 0.25, 1.0, Color::new(c.r, c.g, c.b, 0.45));
+    p.circle(x + 16.0, y + 16.0, 4.0, c);
+    let piloted = if app.player == Some(id) { " · 亲征" } else { "" };
+    let name = if t.is_warden() {
+        "守卫 WARDEN"
+    } else {
+        CALLSIGNS[id % CALLSIGNS.len()]
+    };
     let id_label = if t.is_warden() {
         "W-01".to_string()
     } else {
@@ -1220,31 +1229,31 @@ fn draw_focus_chip(app: &App, p: &Painter) {
     };
     p.text(
         &app.fonts.semi,
-        &format!("INSPECT  {} // {}{}", id_label, name, piloted),
+        &format!("观测 {} · {}{}", id_label, name, piloted),
         x + 28.0,
-        y + 7.0,
-        12.0,
+        y + 6.0,
+        12.5,
         col(C_TEXT, 0.92),
     );
-    let status = if t.alive { "SENSORS LIVE" } else { "UNIT DOWN" };
+    let status = if t.alive { "感知在测 SENSORS LIVE" } else { "车毁 UNIT DOWN" };
     p.text(
         &app.fonts.mono,
         status,
         x + 28.0,
-        y + 21.0,
-        8.5,
+        y + 22.0,
+        7.5,
         col(C_DIM, 0.9),
     );
     let cap = tanksim::hp_cap(t.role);
     let hp = clamp01(t.hp / cap.max(1.0));
     p.rect(
         x + w - 74.0,
-        y + 13.0,
+        y + 14.0,
         58.0,
         4.0,
-        Color::new(0.0, 0.0, 0.0, 0.6),
+        col(0xE2DAC8, 0.95),
     );
-    p.rect(x + w - 74.0, y + 13.0, 58.0 * hp, 4.0, hp_color(hp));
+    p.rect(x + w - 74.0, y + 14.0, 58.0 * hp, 4.0, hp_color(hp));
 }
 
 fn clamp01(v: f32) -> f32 {
@@ -1287,7 +1296,7 @@ fn draw_kill_feed(app: &App, p: &Painter) {
         } else {
             CALLSIGNS[e.victim % CALLSIGNS.len()]
         };
-        let mid = "  eliminated  ";
+        let mid = " 阵亡 · ";
         let w = p.text_w(&app.fonts.semi, kname, 12.0)
             + p.text_w(&app.fonts.medium, mid, 11.0)
             + p.text_w(&app.fonts.semi, vname, 12.0)
@@ -1299,7 +1308,7 @@ fn draw_kill_feed(app: &App, p: &Painter) {
             w,
             25.0,
             0.3,
-            Color::new(0.02, 0.04, 0.07, 0.8 * fade),
+            Color::new(0.972, 0.955, 0.912, 0.9 * fade),
         );
         p.rect(
             x,
@@ -1324,7 +1333,7 @@ fn draw_kill_feed(app: &App, p: &Painter) {
             tx,
             y - 11.5,
             11.0,
-            Color::new(0.55, 0.62, 0.72, fade),
+            Color::new(0.46, 0.43, 0.38, fade),
         );
         tx += p.text_w(&app.fonts.medium, mid, 11.0);
         p.text(
@@ -1355,13 +1364,13 @@ fn draw_banner(app: &App, p: &Painter) {
     let cx = ARENA_X + ARENA_W * 0.5;
     let cy = ARENA_Y + ARENA_H * 0.34;
     let colr = Color::new(b.color.r, b.color.g, b.color.b, a);
-    let dim = Color::new(0.7, 0.8, 0.9, a * 0.65);
+    let dim = Color::new(0.46, 0.43, 0.38, a * 0.95);
     p.rect(
         cx - 300.0,
         cy - 13.0,
         600.0,
         118.0,
-        Color::new(0.01, 0.02, 0.04, a * 0.55),
+        Color::new(0.965, 0.945, 0.905, a * 0.75),
     );
     p.line(
         cx - 340.0,
@@ -1379,6 +1388,6 @@ fn draw_banner(app: &App, p: &Painter) {
         1.0,
         Color::new(b.color.r, b.color.g, b.color.b, a * 0.4),
     );
-    p.text_center(&app.fonts.bold, &b.title, cx, cy, 46.0, colr);
-    p.text_center(&app.fonts.mono, &b.sub, cx, cy + 64.0, 12.0, dim);
+    p.text_center(&app.fonts.bold, &b.title, cx, cy, 44.0, colr);
+    p.text_center(&app.fonts.medium, &b.sub, cx, cy + 62.0, 12.5, dim);
 }

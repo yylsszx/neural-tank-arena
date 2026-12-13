@@ -20,7 +20,7 @@ else
 fi
 mkdir -p web/dist/assets/fonts
 cp web/assets/favicon.svg web/dist/assets/
-cp web/assets/fonts/*.ttf web/dist/assets/fonts/
+cp web/assets/fonts/*.ttf web/assets/fonts/*.woff2 web/dist/assets/fonts/ 2>/dev/null || cp web/assets/fonts/* web/dist/assets/fonts/
 
 ls -lh web/dist web/dist/assets/fonts
 echo "==> ready: web/dist"

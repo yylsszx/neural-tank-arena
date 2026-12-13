@@ -2,6 +2,8 @@ mod audio;
 mod dev;
 mod fx;
 mod hud;
+#[allow(dead_code)] // the bilingual copy table is kept complete on purpose
+mod i18n;
 mod render;
 mod theme;
 mod touch;
@@ -129,6 +131,8 @@ pub struct App {
     pub warden: Option<WardenState>,
     /// Set by the dev console to re-fetch the cloud model next frame.
     pub warden_reload: bool,
+    /// Set by the model-link presets/dialog: fetch THIS url next frame.
+    pub warden_reload_url: Option<String>,
     /// Poll timer for the JS file-picker model bridge.
     pub warden_poll_t: f32,
     /// Tablet-first touch controls (virtual sticks, buttons, gestures).
@@ -195,6 +199,7 @@ impl App {
             last_mouse: (0.0, 0.0),
             warden,
             warden_reload: false,
+            warden_reload_url: None,
             warden_poll_t: 0.0,
             touch: touch::TouchState::new(),
             ui: hud::Ui::new(),
@@ -233,9 +238,9 @@ impl App {
         self.outputs = vec![[0.0; OUTPUTS]; self.brains.len().max(8)];
         self.player = None;
         self.banner = Some(Banner {
-            title: "ROUND 01".to_string(),
+            title: "第 01 回合 · ROUND 01".to_string(),
             sub: format!(
-                "{}  ·  8 AUTONOMOUS UNITS DEPLOYED",
+                "{}  ·  八车自战 · 8 AUTONOMOUS UNITS",
                 map_kind_name(self.world.arena.kind)
             ),
             t: 3.4,
@@ -275,12 +280,14 @@ impl App {
         let (density, cap) = self.dev.fx();
         self.fx.density = density;
         self.fx.cap = cap;
-        // Poll the JS file-picker bridge for a picked warden model JSON.
+        // Poll the JS file-picker bridge for a picked warden model JSON,
+        // and the model-link bridge for a custom URL delivered by the
+        // safe DOM dialog.
         self.warden_poll_t -= dt;
         if self.warden_poll_t <= 0.0 {
             self.warden_poll_t = 0.5;
             if let Some(text) = warden_poll_picked_model() {
-                let origin = "local file";
+                let origin = "local file 本地文件";
                 let ok = self.swap_warden_model(&text, "FILE", origin);
                 let pos = self
                     .world
@@ -290,13 +297,18 @@ impl App {
                 self.fx.float(
                     pos + Vec2::new(0.0, -30.0),
                     if ok {
-                        "MODEL FILE HOT-SWAPPED"
+                        "模型已易 · FILE MODEL SWAPPED"
                     } else {
-                        "INVALID MODEL FILE"
+                        "模型不合 · INVALID MODEL FILE"
                     },
                     if ok { warden_col(1.0) } else { col(C_RED, 1.0) },
                     10.0,
                 );
+            }
+            if self.warden_reload_url.is_none() {
+                if let Some(url) = warden_poll_custom_url() {
+                    self.warden_reload_url = Some(url);
+                }
             }
         }
         self.fx.update(dt);
@@ -385,7 +397,7 @@ impl App {
                 if let Some(evo) = self.evolution.as_ref() {
                     self.fx.float(
                         self.world.tanks[0].pos + Vec2::new(0.0, -30.0),
-                        &format!("GEN {} EVOLVED", evo.generation),
+                        &format!("第 {} 代已演 · GEN {} EVOLVED", evo.generation, evo.generation),
                         col(C_GREEN, 1.0),
                         10.0,
                     );
@@ -404,30 +416,80 @@ impl App {
     }
 
     /// Translate live keyboard/mouse/touch state into a Control for the
-    /// player tank.
+    /// player tank. v7 control feel (易驾/经典 both answered):
+    ///
+    /// * **Easy drive** (default): WASD/arrows name a direction; the hull
+    ///   turns to face it and rolls — pointing, not wrestling a skid-steer.
+    ///   X is a handbrake, single-key diagonal driving just works.
+    /// * **Classic drive**: W/S throttle, A/D steer, like the old tank.
+    /// * Turret always tracks the cursor with a snappy 5x gain so aiming
+    ///   feels attached to the mouse, and the gun only fires when the
+    ///   press landed on open battlefield (never on HUD chrome).
     fn build_player_control(&mut self, pid: usize) {
         let t = &self.world.tanks[pid];
-        let mut throttle = if is_key_down(KeyCode::W) {
-            1.0
-        } else if is_key_down(KeyCode::S) {
-            -1.0
-        } else {
-            0.0
-        };
-        let mut steer = if is_key_down(KeyCode::D) {
-            1.0
-        } else if is_key_down(KeyCode::A) {
-            -1.0
-        } else {
-            0.0
-        };
-        // Aim turret at the cursor (design space -> world space).
+        // key state incl. arrow-key aliases
+        let key = |c: KeyCode| is_key_down(c);
+        let up = key(KeyCode::W) || key(KeyCode::Up);
+        let down = key(KeyCode::S) || key(KeyCode::Down);
+        let left = key(KeyCode::A) || key(KeyCode::Left);
+        let right = key(KeyCode::D) || key(KeyCode::Right);
+        let brake = key(KeyCode::X);
+
+        let mut throttle;
+        let mut steer;
+        match self.dev.drive {
+            crate::dev::DriveMode::Easy => {
+                // direction vector from the held keys
+                let mut dx = 0.0f32;
+                let mut dy = 0.0f32;
+                if up { dy -= 1.0; }
+                if down { dy += 1.0; }
+                if left { dx -= 1.0; }
+                if right { dx += 1.0; }
+                if brake || (dx == 0.0 && dy == 0.0) {
+                    throttle = 0.0;
+                    steer = 0.0;
+                } else {
+                    let target = (dy.abs().max(dx.abs())).min(1.0);
+                    let want_ang = Vec2::new(dx, dy).angle();
+                    let err = wrap_pi(want_ang - t.body_ang);
+                    // proportional steer towards the wanted heading
+                    steer = (err * 2.6).clamp(-1.0, 1.0);
+                    // roll when roughly aligned; creep while turning so it
+                    // never feels stuck
+                    let align = err.cos();
+                    throttle = if align >= 0.2 {
+                        0.45 + 0.55 * align
+                    } else if align >= -0.4 {
+                        0.3 * align
+                    } else {
+                        0.0
+                    };
+                    throttle *= target;
+                    if throttle.abs() < 0.08 {
+                        throttle = 0.0;
+                    }
+                }
+            }
+            crate::dev::DriveMode::Classic => {
+                throttle = if up { 1.0 } else if down { -1.0 } else { 0.0 };
+                steer = if right { 1.0 } else if left { -1.0 } else { 0.0 };
+            }
+        }
+        // smooth ramp on the pedals (both modes): no more on/off stamping
+        {
+            let prev = &self.world.tanks[pid].prev_control;
+            let k = 0.35;
+            throttle = prev.throttle + (throttle - prev.throttle) * k;
+            steer = prev.steer + (steer - prev.steer) * k;
+        }
+        // Aim turret at the cursor (design space -> world space), snappy.
         let p = Painter::new();
         let (mx, my) = mouse_position();
         let view = View::new(&self.camera, Vec2::ZERO);
         let m = view.world((mx - p.ox) / p.s, (my - p.oy) / p.s);
         let aim = wrap_pi((m - t.pos).angle() - t.turret_ang);
-        let mut turret = (aim * 3.0).clamp(-1.0, 1.0);
+        let mut turret = (aim * 5.0).clamp(-1.0, 1.0);
         // The gun only fires when the press landed on open battlefield —
         // never while the pointer is holding a HUD control.
         let mut fire = is_mouse_button_down(MouseButton::Left) && !self.ptr_on_ui;
@@ -675,9 +737,9 @@ impl App {
                         callsign(victim)
                     };
                     let note = if killer_warden && !victim_warden {
-                        format!("SUPPRESSED — {} DOWN", vname)
+                        format!("镇压 —— {} 阵亡", vname)
                     } else {
-                        format!("{} DOWN", vname)
+                        format!("{} 阵亡", vname)
                     };
                     self.fx.float(pos + Vec2::new(0.0, -8.0), &note, vcol, 9.5);
                     let v = self.volume_at(pos) * 0.75;
@@ -698,8 +760,8 @@ impl App {
                 Event::Evade { tank, pos } => {
                     self.fx.float(
                         pos + Vec2::new(0.0, -15.0),
-                        "EVADE",
-                        Color::new(0.45, 1.0, 1.0, 1.0),
+                        "闪避 · EVADE",
+                        Color::new(0.29, 0.44, 0.53, 1.0),
                         9.5,
                     );
                     self.fx.shield(pos);
@@ -711,28 +773,28 @@ impl App {
                     match kind {
                         0 => {
                             self.fx.dash_streak(pos, self.world.tanks[tank].body_ang, c);
-                            self.fx.float(pos + Vec2::new(0.0, -22.0), "DASH", Color::new(1.0, 0.92, 0.5, 1.0), 9.0);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "疾行 · DASH", Color::new(0.60, 0.47, 0.24, 1.0), 9.0);
                             if let Some(sfx) = &mut self.sfx {
                                 sfx.play(SfxKind::Shot, 0.25);
                             }
                         }
                         1 => {
-                            self.fx.skill_ring(pos, Color::new(0.42, 1.0, 0.66, 1.0), 12);
-                            self.fx.float(pos + Vec2::new(0.0, -22.0), "SHIELD", Color::new(0.42, 1.0, 0.66, 1.0), 9.0);
+                            self.fx.skill_ring(pos, Color::new(0.34, 0.45, 0.29, 1.0), 12);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "结界 · SHIELD", Color::new(0.34, 0.45, 0.29, 1.0), 9.0);
                             if let Some(sfx) = &mut self.sfx {
                                 sfx.play(SfxKind::Shield, 0.5);
                             }
                         }
                         2 => {
                             self.fx.skill_ring(pos, col(C_GREEN, 1.0), 10);
-                            self.fx.float(pos + Vec2::new(0.0, -22.0), "REPAIR", col(C_GREEN, 1.0), 9.0);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "修缮 · REPAIR", col(C_GREEN, 1.0), 9.0);
                             if let Some(sfx) = &mut self.sfx {
                                 sfx.play(SfxKind::Spawn, 0.4);
                             }
                         }
                         3 => {
                             self.fx.smoke_pop(pos);
-                            self.fx.float(pos + Vec2::new(0.0, -22.0), "SMOKE", Color::new(0.75, 0.8, 0.9, 1.0), 9.0);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "烟幕 · SMOKE", Color::new(0.55, 0.52, 0.45, 1.0), 9.0);
                             if let Some(sfx) = &mut self.sfx {
                                 sfx.play(SfxKind::Brick, 0.35);
                             }
@@ -740,7 +802,7 @@ impl App {
                         4 => {
                             self.fx.skill_ring(pos, col(C_ORANGE, 1.0), 26);
                             self.fx.add_shake(3.0);
-                            self.fx.float(pos + Vec2::new(0.0, -22.0), "EMP", col(C_ORANGE, 1.0), 9.5);
+                            self.fx.float(pos + Vec2::new(0.0, -22.0), "雷殃 · EMP", col(C_ORANGE, 1.0), 9.5);
                             if let Some(sfx) = &mut self.sfx {
                                 sfx.play(SfxKind::Boom, 0.3);
                             }
@@ -786,7 +848,7 @@ impl App {
                     self.fx.skill_ring(pos, warden_col(1.0), 30);
                     self.fx.float(
                         pos + Vec2::new(0.0, -40.0),
-                        "WARDEN ONLINE",
+                        "守卫临阵 · WARDEN ONLINE",
                         warden_col(1.0),
                         11.0,
                     );
@@ -805,22 +867,22 @@ impl App {
                         self.hidden = vec![[0.0; HIDDEN]; self.brains.len().max(8)];
                         self.outputs = vec![[0.0; OUTPUTS]; self.brains.len().max(8)];
                         let g = self.dev.evolve_start_gen;
-                        format!("  ·  EVOLUTION GEN {} APPLIED", g)
+                        format!(" · 天演第 {} 代已纳 · GEN {} APPLIED", g, g)
                     } else {
                         String::new()
                     };
                     let kind_name = match map_kind {
-                        0 => "CENTRAL KEEP",
-                        1 => "BASTION CROSS",
-                        2 => "RUINED STREETS",
-                        3 => "TALL MEADOW",
-                        4 => "RIVER CROSSING",
-                        _ => "UNKNOWN",
+                        0 => "中垒 CENTRAL KEEP",
+                        1 => "十字堡 BASTION CROSS",
+                        2 => "断垣街巷 RUINED STREETS",
+                        3 => "高莽之原 TALL MEADOW",
+                        4 => "渡河之阵 RIVER CROSSING",
+                        _ => "未知 UNKNOWN",
                     };
                     self.banner = Some(Banner {
-                        title: format!("ROUND {:02}", round),
+                        title: format!("第 {:02} 回合 · ROUND {:02}", round, round),
                         sub: format!(
-                            "{}  ·  SECTOR {:04X}  ·  8 AUTONOMOUS UNITS{}",
+                            "{} · 战区 {:04X} · 八车自战 · 8 UNITS{}",
                             kind_name,
                             (map_seed & 0xFFFF) as u16,
                             evo_note
@@ -833,14 +895,14 @@ impl App {
                 Event::RoundEnd { winner } => {
                     let (title, color) = match winner {
                         Some(w) => (
-                            format!("{} TAKES THE SECTOR", self.callsign_of(w)),
+                            format!("{} 得此阵地 · SECTOR TAKEN", self.callsign_of(w)),
                             self.unit_color(w),
                         ),
-                        None => ("SECTOR TIME EXPIRED".to_string(), col(C_ORANGE, 1.0)),
+                        None => ("沙漏已尽 · TIME EXPIRED".to_string(), col(C_ORANGE, 1.0)),
                     };
                     self.banner = Some(Banner {
                         title,
-                        sub: "REDEPLOYING IN 5 SECONDS  ·  SAME EIGHT BRAINS".to_string(),
+                        sub: "五秒后再战 · 八脑如旧 · SAME EIGHT BRAINS".to_string(),
                         t: 4.6,
                         max: 4.6,
                         color,
@@ -881,6 +943,7 @@ impl App {
             KeyCode::V,
             KeyCode::M,
             KeyCode::R,
+            KeyCode::U,
         ] {
             if is_key_pressed(code) {
                 if let Some(w) = hud::key_wid(code) {
@@ -1000,7 +1063,7 @@ impl App {
     fn spawn_tank_at_cursor(&mut self) {
         if self.world.tanks.len() >= 10 {
             self.fx
-                .float(self.world.tanks[0].pos, "MAX UNITS", col(C_RED, 1.0), 10.0);
+                .float(self.world.tanks[0].pos, "满员 MAX UNITS", col(C_RED, 1.0), 10.0);
             return;
         }
         let p = Painter::new();
@@ -1012,7 +1075,7 @@ impl App {
             w.y.clamp(60.0, tanksim::WORLD_H - 60.0),
         );
         if self.world.arena.blocks_tank_at(pos.x, pos.y) {
-            self.fx.float(pos, "BLOCKED", col(C_RED, 1.0), 10.0);
+            self.fx.float(pos, "阻隔之地 BLOCKED", col(C_RED, 1.0), 10.0);
             return;
         }
         let id = self.world.tanks.len();
@@ -1070,12 +1133,12 @@ impl App {
     fn draw(&mut self) {
         let p = Painter::new();
         clear_background(col(C_BG, 1.0));
-        // ambient light
+        // ambient wash — a soft warm paper glow behind the arena
         p.circle(
             BASE_W * 0.5,
             BASE_H * 0.52,
             760.0,
-            Color::new(0.06, 0.3, 0.4, 0.035),
+            Color::new(0.93, 0.89, 0.78, 0.5),
         );
 
         let shake = if self.started {
@@ -1095,10 +1158,44 @@ impl App {
         render::draw_arena(self, &p, &view);
         // On-screen pilot controls (virtual sticks, fire + skill buttons).
         touch::draw_controls(self, &p);
+        // Piloting? Show the bilingual cheat-sheet card.
+        if self.player.is_some() {
+            draw_pilot_hint(self, &p);
+        }
         // Full HUD stack: header, telemetry panel, footer, pause overlay,
         // control deck, intro — all through the unified widget registry.
         hud::draw(self, &p);
     }
+}
+
+/// The 亲征 cheat-sheet: a small paper card reminding the pilot of the
+/// control scheme (bilingual, classical voice).
+fn draw_pilot_hint(app: &App, p: &Painter) {
+    let x = ARENA_X + ARENA_W - 300.0 - 16.0;
+    let y = ARENA_Y + ARENA_H - 166.0;
+    let w = 300.0;
+    let h = 96.0;
+    p.round_rect(x, y, w, h, 0.1, col(0xF8F5EC, 0.94));
+    p.round_lines(x, y, w, h, 0.1, 1.2, col(C_BORDER, 1.0));
+    p.rect(x, y + 10.0, 3.0, h - 20.0, col(C_RED, 0.85));
+    p.text(&app.fonts.semi, "亲征 · PILOT", x + 14.0, y + 8.0, 14.0, col(C_TEXT, 0.95));
+    p.text(&app.fonts.medium, "驾驶 W A S D · 方向键", x + 14.0, y + 30.0, 11.0, col(C_DIM, 0.95));
+    p.text(&app.fonts.mono, "WASD / ARROWS · DRIVE", x + 14.0, y + 43.0, 6.5, col(C_DIMMER, 0.9));
+    p.text(&app.fonts.medium, "瞄准鼠标 · 左键开火", x + 14.0, y + 55.0, 11.0, col(C_DIM, 0.95));
+    p.text(&app.fonts.mono, "MOUSE AIM · LMB FIRE", x + 14.0, y + 68.0, 6.5, col(C_DIMMER, 0.9));
+    let mode = match app.dev.drive {
+        crate::dev::DriveMode::Easy => "易驾 EASY · U 换",
+        crate::dev::DriveMode::Classic => "经典 CLASSIC · U 换",
+    };
+    p.text(&app.fonts.semi, mode, x + 14.0, y + 80.0, 10.5, col(C_CYAN, 0.95));
+    p.text_right(
+        &app.fonts.mono,
+        "技能 1-5 · 刹 X",
+        x + w - 12.0,
+        y + 80.0,
+        6.5,
+        col(C_DIMMER, 0.9),
+    );
 }
 
 fn window_conf() -> Conf {
@@ -1127,7 +1224,13 @@ fn window_conf() -> Conf {
 }
 
 fn map_kind_name(kind: tanksim::MapKind) -> &'static str {
-    kind.name()
+    match kind {
+        tanksim::MapKind::Arena => "中垒 CENTRAL KEEP",
+        tanksim::MapKind::Fortress => "十字堡 BASTION CROSS",
+        tanksim::MapKind::Streets => "断垣街巷 RUINED STREETS",
+        tanksim::MapKind::Wildfield => "高莽之原 TALL MEADOW",
+        tanksim::MapKind::River => "渡河之阵 RIVER CROSSING",
+    }
 }
 
 /// Snapshot the currently fielded brains as a serializable pack.
@@ -1198,7 +1301,8 @@ fn parse_warden_pack(text: &str) -> Option<(tanksim::nn::Brain, String)> {
 }
 
 // JS-side bridge: the page can hand the wasm a custom guardian model URL
-// (?guardian=...), open a file picker, and deliver a picked JSON file.
+// (?guardian=...), open the safe model-link dialog, deliver a dialog-chosen
+// URL, open a file picker, and deliver a picked JSON file.
 #[cfg(target_arch = "wasm32")]
 mod warden_bridge {
     #[link(wasm_import_module = "env")]
@@ -1206,6 +1310,8 @@ mod warden_bridge {
         pub fn nta_guardian_url(ptr: *mut u8, cap: u32) -> i32;
         pub fn nta_pick_file();
         pub fn nta_poll_model(ptr: *mut u8, cap: u32) -> i32;
+        pub fn nta_poll_url(ptr: *mut u8, cap: u32) -> i32;
+        pub fn nta_open_link_dialog();
     }
 }
 
@@ -1231,6 +1337,36 @@ fn warden_custom_url() -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         std::env::var("NTA_GUARDIAN_URL").ok().filter(|s| !s.is_empty())
+    }
+}
+
+/// Poll the JS bridge for a dialog-chosen custom model URL (web only).
+fn warden_poll_custom_url() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let len = warden_bridge::nta_poll_url(WARDEN_BUF.as_mut_ptr(), WARDEN_BUF.len() as u32);
+        if len <= 0 {
+            return None;
+        }
+        let s = std::slice::from_raw_parts(WARDEN_BUF.as_ptr(), len as usize);
+        String::from_utf8(s.to_vec()).ok().filter(|s| !s.is_empty())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+/// Open the browser's safe model-link dialog (web only). Validation lives
+/// on the page side; the wasm only ever receives a vetted https URL.
+fn warden_open_link_dialog() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        warden_bridge::nta_open_link_dialog();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        println!("model link dialog is a web feature");
     }
 }
 
@@ -1288,7 +1424,7 @@ async fn load_warden_model() -> Option<WardenState> {
                 brain,
                 factory,
                 "CLOUD",
-                GUARDIAN_CLOUD_PATH,
+                "同源云端 ./guardian.json",
                 &note,
             ));
         }
@@ -1300,7 +1436,7 @@ async fn load_warden_model() -> Option<WardenState> {
         factory,
         factory_brain,
         "EMBEDDED",
-        "compiled-in",
+        "内嵌 compiled-in",
         &factory_note,
     ))
 }
@@ -1394,11 +1530,11 @@ async fn main() {
         if app.warden_reload {
             app.warden_reload = false;
             match load_string(GUARDIAN_CLOUD_PATH).await {
-                Ok(text) if app.swap_warden_model(&text, "CLOUD", GUARDIAN_CLOUD_PATH) => {
+                Ok(text) if app.swap_warden_model(&text, "CLOUD", "同源云端 ./guardian.json") => {
                     if let Some(pos) = app.world.tanks.first().map(|t| t.pos) {
                         app.fx.float(
                             pos + Vec2::new(0.0, -30.0),
-                            "CLOUD MODEL RELOADED",
+                            "云端已载 · CLOUD RELOADED",
                             warden_col(1.0),
                             10.0,
                         );
@@ -1408,7 +1544,32 @@ async fn main() {
                     if let Some(pos) = app.world.tanks.first().map(|t| t.pos) {
                         app.fx.float(
                             pos + Vec2::new(0.0, -30.0),
-                            "CLOUD MODEL OFFLINE",
+                            "云端不达 · CLOUD OFFLINE",
+                            col(C_RED, 1.0),
+                            10.0,
+                        );
+                    }
+                }
+            }
+        }
+        // Model-link preset / dialog URL reload: fetch, validate, hot-swap.
+        if let Some(url) = app.warden_reload_url.take() {
+            match load_string(&url).await {
+                Ok(text) if app.swap_warden_model(&text, "URL", &url) => {
+                    if let Some(pos) = app.world.tanks.first().map(|t| t.pos) {
+                        app.fx.float(
+                            pos + Vec2::new(0.0, -30.0),
+                            "自定模型已载 · URL LOADED",
+                            warden_col(1.0),
+                            10.0,
+                        );
+                    }
+                }
+                _ => {
+                    if let Some(pos) = app.world.tanks.first().map(|t| t.pos) {
+                        app.fx.float(
+                            pos + Vec2::new(0.0, -30.0),
+                            "网址不达或模式不合 · URL FAILED",
                             col(C_RED, 1.0),
                             10.0,
                         );

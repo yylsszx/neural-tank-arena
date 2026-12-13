@@ -1,9 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="12" fill="#04070d"/>
-  <rect x="14" y="18" width="36" height="26" rx="4" fill="#0c1523" stroke="#3be8ff" stroke-width="2"/>
-  <rect x="10" y="22" width="6" height="18" rx="2" fill="#3be8ff" opacity=".55"/>
-  <rect x="48" y="22" width="6" height="18" rx="2" fill="#3be8ff" opacity=".55"/>
-  <circle cx="32" cy="31" r="7" fill="none" stroke="#3be8ff" stroke-width="2"/>
-  <path d="M32 31h16" stroke="#3be8ff" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="32" cy="31" r="2.4" fill="#3be8ff"/>
+  <!-- 神经演武场 · classical mark: paper ground, ink enso, cinnabar dot -->
+  <rect width="64" height="64" rx="14" fill="#f1ece0"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" fill="none" stroke="#c9bfa9" stroke-width="1.5"/>
+  <circle cx="31" cy="33" r="17" fill="none" stroke="#35322c" stroke-width="4.6"
+          stroke-linecap="round" stroke-dasharray="80 27" transform="rotate(128 31 33)"/>
+  <circle cx="44.5" cy="19.5" r="4.2" fill="#a33b32"/>
 </svg>
